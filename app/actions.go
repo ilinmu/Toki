@@ -21,7 +21,7 @@ func (a *app) menu() *mygo.Menu {
 		{Role: mygo.RoleAppMenu},
 		{Role: mygo.RoleFileMenu, Submenu: []*mygo.MenuItem{
 			{Label: "导入文件夹…", Accelerator: "CmdOrCtrl+O", Click: func(*mygo.MenuItem, *mygo.Window) { a.addFolder() }},
-			{Label: "刷新库", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { a.refresh() }},
+			{Label: "同步本地文件夹", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { a.refresh() }},
 			mygo.Separator(),
 			{Label: "导出…", Accelerator: "CmdOrCtrl+E", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.setModalOrigin(ui.Element{}, true)
@@ -68,10 +68,6 @@ func (a *app) menu() *mygo.Menu {
 				a.flowReflow.nextKeyboard = true
 				a.mode, a.layout = 0, 1
 				a.saveLayout()
-			}},
-			{Label: "时间轴", Accelerator: "CmdOrCtrl+3", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.arrangePill.markKeyboard()
-				a.mode = 1
 			}},
 			mygo.Separator(),
 			{Label: "照片信息", Accelerator: "CmdOrCtrl+Shift+I", Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -166,7 +162,7 @@ func (a *app) prewarm(photos []*Photo) {
 	current := a.thumbPixels()
 	a.thumbs.SetLimitFor(current)
 	sizes := []int{current}
-	for _, size := range []int{160, 288, 480, previewSmall} {
+	for _, size := range []int{360, 480, 640, previewSmall} {
 		if size != current {
 			sizes = append(sizes, size)
 		}
@@ -557,7 +553,8 @@ func (a *app) watchFolder(dir string) {
 				continue
 			}
 			st := a.scanFolder(dir, nil)
-			if st.Added == 0 && st.Updated == 0 {
+			gone := a.pruneIn(dir)
+			if st.Added == 0 && st.Updated == 0 && gone == 0 {
 				continue
 			}
 			a.save()
@@ -565,8 +562,15 @@ func (a *app) watchFolder(dir string) {
 			photos := a.lib.Snapshot()
 			mygo.RunOnMain(func() {
 				a.viewKey = ""
-				if added > 0 {
+				switch {
+				case added > 0 && gone > 0:
+					a.status = fmt.Sprintf("同步 %s：新增 %d 张，移除 %d 张", filepath.Base(dir), added, gone)
+				case added > 0:
 					a.status = fmt.Sprintf("监视 %s：新增 %d 张", filepath.Base(dir), added)
+				case gone > 0:
+					a.status = fmt.Sprintf("同步 %s：移除 %d 张已删除照片", filepath.Base(dir), gone)
+				}
+				if added > 0 {
 					a.prewarm(photos)
 				}
 				a.refreshUI()

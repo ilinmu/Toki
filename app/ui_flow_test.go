@@ -203,21 +203,23 @@ func TestCommandKPutsTheKeyboardInTheSearch(t *testing.T) {
 	}
 }
 
-// TestTheTimelineComesFromTheToolbarAlone is the sidebar no longer repeating
-// the timeline: the arrangement buttons in the toolbar and View > 时间轴
-// (⌘3) switch to it, and the sidebar is left to the places of the library.
-func TestTheTimelineComesFromTheToolbarAlone(t *testing.T) {
+// TestTimelineArrangementIsRemoved checks that the timeline arrangement has been
+// removed from both the sidebar and toolbar, leaving grid and masonry.
+func TestTimelineArrangementIsRemoved(t *testing.T) {
 	a, view, _, _ := flowApp(t)
 
 	if err := view.Click("时间轴"); err == nil {
 		t.Fatalf("the sidebar still has a timeline entry: %q", view.Texts())
 	}
-	if err := view.Click("时间轴列表 (⌘3)"); err != nil {
-		t.Fatalf("the toolbar's timeline button is gone: %v", err)
+	if err := view.Click("时间轴列表 (⌘3)"); err == nil {
+		t.Fatalf("the toolbar still has a timeline button: %q", view.Texts())
+	}
+	if err := view.Click("瀑布流排列 (⌘2)"); err != nil {
+		t.Fatalf("the toolbar's masonry button is gone: %v", err)
 	}
 	view.Frame()
-	if a.mode != 1 {
-		t.Fatalf("mode %d after the toolbar's timeline button, want 1", a.mode)
+	if a.layout != 1 || a.mode != 0 {
+		t.Fatalf("layout=%d mode=%d after masonry button, want 1, 0", a.layout, a.mode)
 	}
 }
 

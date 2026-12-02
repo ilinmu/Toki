@@ -85,6 +85,7 @@ func newThumbCache(dir string, notify func()) *thumbCache {
 func thumbKey(path string, mod, size int64, st EditState) string {
 	edit, _ := json.Marshal(st)
 	h := sha1.New()
+	h.Write([]byte("v2"))
 	h.Write([]byte(path))
 	h.Write([]byte(itoa(int(mod))))
 	h.Write([]byte(itoa(int(size))))
@@ -97,6 +98,13 @@ func thumbKey(path string, mod, size int64, st EditState) string {
 // decoded on the calling (UI) thread: a thumbnail on disk is loaded by a
 // worker, so scrolling never blocks on file I/O or JPEG decoding.
 func (t *thumbCache) Bitmap(path string, mod int64, size int, st EditState) (*ui.Bitmap, bool) {
+	return t.BitmapMode(path, mod, size, st, false)
+}
+
+// BitmapMode behaves like Bitmap, and when deferQueue is true (e.g. during
+// active FLIP layout animations) serves any cached bitmap without enqueueing
+// new decode jobs that would compete with the animation.
+func (t *thumbCache) BitmapMode(path string, mod int64, size int, st EditState, deferQueue bool) (*ui.Bitmap, bool) {
 	key := thumbKey(path, mod, int64(size), st)
 	t.mu.Lock()
 	if b, ok := t.mem[key]; ok {
@@ -106,10 +114,10 @@ func (t *thumbCache) Bitmap(path string, mod int64, size int, st EditState) (*ui
 	}
 	waiting := t.pending[key]
 	t.mu.Unlock()
-	// Something this photo showed before, at another size, is better than a
-	// placeholder while its exact size loads or is being prepared.
-	if b, ok := t.Latest(path, mod); ok {
-		if !waiting {
+	// Something this photo showed before, at another size: if it is already at
+	// least as sharp as requested, reuse it directly without queueing smaller work.
+	if b, lsize, ok := t.LatestBitmap(path, mod, st); ok {
+		if lsize < size && !waiting && !deferQueue {
 			job := thumbJob{key: key, path: path, mod: mod, size: size, edit: st}
 			if t.onDisk(key) {
 				job.loadOnly = true
@@ -118,7 +126,7 @@ func (t *thumbCache) Bitmap(path string, mod int64, size int, st EditState) (*ui
 		}
 		return b, true
 	}
-	if waiting {
+	if waiting || deferQueue {
 		return nil, false
 	}
 	// A windowless run, as in the screenshot tests, reads the disk here: there
@@ -127,7 +135,7 @@ func (t *thumbCache) Bitmap(path string, mod int64, size int, st EditState) (*ui
 		if data, err := os.ReadFile(t.file(key)); err == nil {
 			if b, err := ui.DecodeBitmap(data); err == nil {
 				t.store(key, b)
-				t.remember(path, mod, size, b)
+				t.remember(path, mod, size, st, b)
 				return b, true
 			}
 		}
@@ -240,37 +248,39 @@ func (t *thumbCache) requestJob(job thumbJob) {
 	}
 }
 
-// Latest returns the last bitmap a photo got at any size, so a view needing
-// a sharper one can show something in the meantime.
-func (t *thumbCache) Latest(path string, mod int64) (*ui.Bitmap, bool) {
+// LatestBitmap returns the last bitmap a photo got for this edit state and its pixel size.
+func (t *thumbCache) LatestBitmap(path string, mod int64, st EditState) (*ui.Bitmap, int, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	entry, ok := t.latest[latestKey(path, mod)]
+	entry, ok := t.latest[latestKey(path, mod, st)]
 	if !ok {
-		return nil, false
+		return nil, 0, false
 	}
-	return entry.bitmap, true
+	return entry.bitmap, entry.size, true
 }
 
-// latestKey names the last bitmap of a photo.
-func latestKey(path string, mod int64) string { return path + "|" + itoa(int(mod)) }
+// latestKey names the last bitmap of a photo for one edit state.
+func latestKey(path string, mod int64, st EditState) string {
+	edit, _ := json.Marshal(st)
+	return path + "|" + itoa(int(mod)) + "|" + string(edit)
+}
 
 // remember keeps a bitmap as the photo's last one, when it is larger than
 // what the photo showed before.
-func (t *thumbCache) remember(path string, mod int64, size int, b *ui.Bitmap) {
+func (t *thumbCache) remember(path string, mod int64, size int, st EditState, b *ui.Bitmap) {
 	if path == "" || b == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	key := latestKey(path, mod)
+	key := latestKey(path, mod, st)
 	if old, ok := t.latest[key]; ok && old.size >= size {
 		return
 	}
 	t.latest[key] = latestThumb{bitmap: b, size: size}
 	if len(t.latest) > t.limit*2 {
 		for k := range t.latest {
-			if _, ok := t.latest[k]; ok && k != key {
+			if k != key {
 				delete(t.latest, k)
 				break
 			}
@@ -342,7 +352,7 @@ func (t *thumbCache) make(job thumbJob) {
 				return
 			}
 			t.store(job.key, bmp)
-			t.remember(job.path, job.mod, job.size, bmp)
+			t.remember(job.path, job.mod, job.size, job.edit, bmp)
 			if t.notify != nil {
 				t.notify()
 			}
@@ -357,9 +367,14 @@ func (t *thumbCache) make(job thumbJob) {
 	img = applyOrientation(img, info.Orientation)
 	img = renderEdit(img, job.edit)
 	b := img.Bounds()
-	w, h := fitSize(b.Dx(), b.Dy(), job.size, job.size)
+	var w, h int
+	if job.size <= 640 {
+		w, h = thumbFitSize(b.Dx(), b.Dy(), job.size)
+	} else {
+		w, h = fitSize(b.Dx(), b.Dy(), job.size, job.size)
+	}
 	small := resize(img, w, h)
-	if err := encodeJPEGFile(t.file(job.key), small, 82); err != nil {
+	if err := encodeJPEGFile(t.file(job.key), small, 88); err != nil {
 		return
 	}
 	if job.diskOnly {
@@ -376,7 +391,7 @@ func (t *thumbCache) make(job thumbJob) {
 		}
 		if bmp, err := ui.DecodeBitmap(data); err == nil {
 			t.store(job.key, bmp)
-			t.remember(job.path, job.mod, job.size, bmp)
+			t.remember(job.path, job.mod, job.size, job.edit, bmp)
 			if t.notify != nil {
 				t.notify()
 			}

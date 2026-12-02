@@ -57,19 +57,6 @@ func TestALargeGridBuildsOnlyVisibleCards(t *testing.T) {
 	}
 }
 
-// TestALargeTimelineBuildsOnlyVisibleRows is the same guarantee for the
-// one-column timeline.
-func TestALargeTimelineBuildsOnlyVisibleRows(t *testing.T) {
-	a := manyPhotosApp(t, 5000)
-	a.mode = 1
-	view := ui.NewTester(a.view, 1180, 760)
-	view.Frame()
-	view.Frame()
-	if got := countNamed(view, "photo-"); got > 100 {
-		t.Fatalf("a timeline of 5000 photos built %d labels, want only the visible rows", got)
-	}
-}
-
 // TestALargeFilmstripBuildsOnlyVisibleThumbs keeps the viewer's filmstrip
 // from building one button per photo of the library.
 func TestALargeFilmstripBuildsOnlyVisibleThumbs(t *testing.T) {
@@ -96,28 +83,31 @@ func TestTheSidebarIsIndexedOnce(t *testing.T) {
 	}
 }
 
-// TestTheThumbnailSizeEases checks the small / medium / large switch: the
-// layout width moves toward the new size instead of jumping.
+// TestTheThumbnailSizeEases checks the small / medium / large switch: cards
+// transition smoothly via FLIP without rebuilding the flow layout on each frame.
 func TestTheThumbnailSizeEases(t *testing.T) {
 	a := manyPhotosApp(t, 40)
 	a.set.ThumbSize = 0
 	view := ui.NewTester(a.view, 1180, 760)
 	view.Frame()
-	if a.thumbShown != a.thumbTarget() {
-		t.Fatalf("the first layout is %v, want %v", a.thumbShown, a.thumbTarget())
-	}
+	view.Frame()
 	a.set.ThumbSize = 2
 	view.Frame()
-	time.Sleep(80 * time.Millisecond)
+	if !a.flowReflow.active || !a.flowReflow.sizeChange {
+		t.Fatalf("thumb size change did not start FLIP reflow: %+v", a.flowReflow)
+	}
+	cachePtr := a.flowCache
+	view.Advance(durReflowMouse / 2)
 	view.Frame()
-	if a.thumbShown <= 140 {
-		t.Fatalf("the size did not move from small: %v", a.thumbShown)
+	if !a.flowReflow.active {
+		t.Fatal("thumb size FLIP reflow finished too early")
 	}
-	for i := 0; i < 40 && a.thumbAnimating; i++ {
-		time.Sleep(16 * time.Millisecond)
-		view.Frame()
+	if a.flowCache != cachePtr {
+		t.Fatal("flowCache was rebuilt mid-FLIP animation")
 	}
-	if a.thumbShown != a.thumbTarget() {
-		t.Fatalf("the size settled at %v, want %v", a.thumbShown, a.thumbTarget())
+	view.Advance(durReflowMouse)
+	view.Frame()
+	if a.flowReflow.active {
+		t.Fatal("thumb size FLIP reflow did not settle")
 	}
 }

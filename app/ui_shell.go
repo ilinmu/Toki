@@ -54,6 +54,9 @@ func (a *app) titlebar(c *ui.Context) {
 			if a.iconButton(c, ic, tip, false).Clicked() {
 				a.toggleTheme()
 			}
+			if a.iconButton(c, icons.refresh, "同步本地文件夹 (⌘R)", a.scanning).Clicked() {
+				a.refresh()
+			}
 			if a.primaryAction(c, "导入", icons.importFile).Clicked() {
 				a.addFolder()
 			}
@@ -131,8 +134,6 @@ func (a *app) windowSubtitle() string {
 			return "编辑照片"
 		}
 		return "查看详情"
-	case a.mode == 1:
-		return "时间轴"
 	}
 	if q := strings.TrimSpace(a.query); q != "" {
 		return "搜索 · “" + q + "”"
@@ -200,9 +201,6 @@ func (a *app) sidebar(c *ui.Context) {
 					navItem("stars", "星标照片", icons.star, counts.stars, a.nav == "stars")
 					navItem("edited", "已编辑", icons.edit, counts.edited, a.nav == "edited")
 				})
-				// The timeline is not a place of its own in the sidebar: the
-				// arrangement buttons in the toolbar and View > 时间轴 (⌘3)
-				// already switch to it.
 
 				// The albums, each with the tint the prototype gives it.
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -262,9 +260,12 @@ func (a *app) sidebar(c *ui.Context) {
 				}
 
 				if len(d.folders) > 0 {
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 						a.sectionLabel(c, "文件夹")
 						ui.Spacer(c).Grow(1)
+						if a.iconButton(c, icons.refresh, "同步文件夹", a.scanning).Clicked() {
+							a.refresh()
+						}
 						if a.iconButton(c, icons.plus, "导入文件夹 (⌘O)", false).Clicked() {
 							a.addFolder()
 						}
@@ -325,13 +326,11 @@ type libCounts struct {
 // navigate shows one place of the library, from the top.
 func (a *app) navigate(nav string) {
 	a.nav = nav
-	a.mode = min(a.mode, 1)
 	a.mode = 0
 	a.filter = "all"
 	a.viewKey = ""
 	a.libScroll.Y = 0
 	a.libScroll.ScrollTo(0, 0, ui.Smooth)
-	a.timelineScroll.Y = 0
 	a.railDrag = false
 }
 

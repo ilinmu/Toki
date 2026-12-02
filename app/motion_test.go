@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -27,8 +28,8 @@ func motionTestApp(t *testing.T, count int) (*app, *ui.Tester, []string) {
 		if i == 1 {
 			ph.Stars = 5
 		}
-		key := thumbKey(ph.Path, ph.ModUnix, 288, ph.Edit)
-		a.thumbs.make(thumbJob{key: key, path: ph.Path, mod: ph.ModUnix, size: 288, edit: ph.Edit})
+		key := thumbKey(ph.Path, ph.ModUnix, 480, ph.Edit)
+		a.thumbs.make(thumbJob{key: key, path: ph.Path, mod: ph.ModUnix, size: 480, edit: ph.Edit})
 	}
 	a.rebuild()
 	view := ui.NewTester(a.view, 1180, 760)
@@ -98,6 +99,10 @@ func TestMotionItem1PillCapsules(t *testing.T) {
 	if a.arrangePill.animating {
 		t.Fatal("arrangement pill did not settle")
 	}
+
+	// Wait for reflow before clicking thumb size segmented control.
+	view.Advance(durReflowKey + 30*time.Millisecond)
+	view.Frame()
 
 	// Thumb size segmented control pill.
 	if err := view.Click("大"); err != nil {
@@ -599,5 +604,72 @@ func TestMotionSection5EdgeCases(t *testing.T) {
 	view.Frame()
 	if a.lightHero.active || a.lightbox {
 		t.Fatalf("scrolled light/ReduceMotion close did not settle: active=%v lightbox=%v", a.lightHero.active, a.lightbox)
+	}
+}
+
+// Covers Issues 1, 3, 6, 7, 8 fixes:
+// - Short-side-aware sharp thumbnails & high-res LatestBitmap reuse
+// - Inline update checking inside Settings without opening a second modal
+// - Local file deletion sync/pruneIn & titlebar sync button
+func TestFixesSharpThumbsInlineUpdateAndSync(t *testing.T) {
+	// Issue 8: short-side-aware thumbFitSize keeps portrait & wide photos >= 360px on short side.
+	w1, h1 := thumbFitSize(4000, 2250, 360)
+	if w1 != 640 || h1 != 360 {
+		t.Fatalf("16:9 thumbFitSize(4000,2250,360) = %dx%d, want 640x360", w1, h1)
+	}
+	w2, h2 := thumbFitSize(2250, 4000, 360)
+	if w2 != 360 || h2 != 640 {
+		t.Fatalf("9:16 thumbFitSize(2250,4000,360) = %dx%d, want 360x640", w2, h2)
+	}
+
+	a, view, paths := motionTestApp(t, 3)
+	a.set.ThumbSize = 0
+	if got := a.thumbPixels(); got != 360 {
+		t.Fatalf("small thumbPixels() = %d, want 360", got)
+	}
+	// Cached 480px bitmap satisfies small (360px) request immediately via LatestBitmap.
+	if bmp, ok := a.thumbs.BitmapMode(paths[0], a.lib.Get(paths[0]).ModUnix, 360, EditState{}, true); !ok || bmp == nil {
+		t.Fatal("expected sharper 480px cached bitmap to satisfy small 360px request")
+	}
+
+	// Issue 6: Clicking 检查更新… inside Settings keeps Settings open and updOpen closed.
+	a.upd = &fakeUpdates{enabled: true, up: &remoteUpdate{Version: "0.9.9", Notes: "- 同步与画质优化"}}
+	a.dispatch = func(fn func()) { fn() }
+	if err := view.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(durPanelMouse + 30*time.Millisecond)
+	view.Frame()
+	if err := view.Click("检查更新…"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !a.settingsOpen || a.updOpen {
+		t.Fatalf("inline update check opened separate modal: settingsOpen=%v updOpen=%v", a.settingsOpen, a.updOpen)
+	}
+	if !view.HasText("发现新版本 0.9.9") {
+		t.Fatalf("inline update result not shown inside settings: %q", view.Texts())
+	}
+	if err := view.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+
+	// Issue 7: Deleting a local file and running pruneIn removes it from library and view.
+	dir := a.lib.FolderList()[0]
+	if err := os.Remove(paths[0]); err != nil {
+		t.Fatal(err)
+	}
+	if gone := a.pruneIn(dir); gone != 1 {
+		t.Fatalf("pruneIn(%q) = %d, want 1", dir, gone)
+	}
+	a.rebuild()
+	view.Frame()
+	if a.lib.Get(paths[0]) != nil || len(a.photos) != 2 {
+		t.Fatalf("deleted photo still in library: len(photos)=%d", len(a.photos))
+	}
+	// Titlebar sync button exists and is clickable.
+	if _, ok := view.Access("同步本地文件夹 (⌘R)"); !ok {
+		t.Fatalf("titlebar sync button missing: %q", view.Texts())
 	}
 }

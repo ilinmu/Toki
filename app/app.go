@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -84,7 +83,7 @@ type app struct {
 
 	// What the library shows.
 	nav      string // all, stars, recent, favorites, edited, album:<id>, folder:<path>, tag:<tag>, year:<year>
-	mode     int    // 0 library, 1 timeline, 2 one photo
+	mode     int    // 0 library, 2 one photo
 	layout   int    // 0 grid, 1 masonry
 	filter   string // all, favorite, edited, rated
 	query    string
@@ -102,21 +101,12 @@ type app struct {
 	flowCache  *flowCache
 	railCache  *railCache
 
-	// The thumbnail size actually laid out, sprung toward the segmented choice.
-	thumbShown     float32
-	thumbVel       float64
-	thumbAnimLast  time.Time
-	thumbAnimating bool
-
-	// The date rail's drag, the timeline's and the filmstrip's scroll.
-	railDrag          bool
-	railGrabY         float32
-	timelineScroll    ui.ScrollState
-	timelineScrollRef ui.Handle
-	timelineRef       ui.Handle
-	filmScroll        ui.ScrollState
-	filmScrollRef     ui.Handle
-	filmBoxRef        ui.Handle
+	// The date rail's drag and the filmstrip's scroll.
+	railDrag      bool
+	railGrabY     float32
+	filmScroll    ui.ScrollState
+	filmScrollRef ui.Handle
+	filmBoxRef    ui.Handle
 	// The filmstrip scrolls to the photo shown, once per switch.
 	filmReveal bool
 
@@ -129,7 +119,6 @@ type app struct {
 	lightMoved    bool
 	lightDragX    float32
 	lightDragY    float32
-	lightWasFull  bool
 	lightDispW    float32
 	lightDispH    float32
 
@@ -286,9 +275,6 @@ func newAppAt(dataDir string) *app {
 	a.form.Dir = filepath.Join(homeDir(), "Pictures", "Toki Export")
 	a.form.Folder = "libra-export"
 	a.thumbs = newThumbCache(filepath.Join(dataDir, "thumbs"), a.refreshUI)
-	if a.set.DefaultView == "timeline" {
-		a.mode = 1
-	}
 	if a.set.Layout == "masonry" {
 		a.layout = 1
 	}
@@ -417,11 +403,11 @@ func sortKey(name string) string {
 func (a *app) thumbPixels() int {
 	switch a.set.ThumbSize {
 	case 0:
-		return 160
+		return 360
 	case 2:
-		return 480
+		return 640
 	}
-	return 288
+	return 480
 }
 
 // rebuild refreshes the list of photos shown, when what decides it changed.
@@ -623,16 +609,13 @@ func (a *app) view(c *ui.Context) {
 	a.editKeyboard = false
 }
 
-// content is the middle column: the library, the timeline or one photo.
+// content is the middle column: the library or one photo.
 func (a *app) content(c *ui.Context) {
-	switch a.mode {
-	case 1:
-		a.timelineView(c)
-	case 2:
+	if a.mode == 2 {
 		a.oneUp(c)
-	default:
-		a.libraryView(c)
+		return
 	}
+	a.libraryView(c)
 }
 
 // shortcuts handles the keyboard: the menu shows the same keys beside its
@@ -670,10 +653,6 @@ func (a *app) shortcuts(c *ui.Context) {
 		a.flowReflow.nextKeyboard = true
 		a.mode, a.layout = 0, 1
 		a.saveLayout()
-	}
-	if c.Shortcut(ui.Cmd, ui.Key3) {
-		a.arrangePill.markKeyboard()
-		a.mode = 1
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		a.toggleTheme()
@@ -714,12 +693,6 @@ func (a *app) saveLayout() {
 	}
 }
 
-// monthLabel is the heading a photo of the timeline shows under.
-func monthLabel(p *Photo) string {
-	t := p.Taken()
-	return fmt.Sprintf("%d 年 %d 月", t.Year(), int(t.Month()))
-}
-
 // starString draws n stars.
 func starString(n int) string {
 	return strings.Repeat("★", n)
@@ -747,8 +720,11 @@ func main() {
 		winReady.Store(true)
 		// A newer version, when automatic checks are on and one is due.
 		a.startUpdates()
-		// Photos copied into a watched folder show up by themselves.
+		// Photos added or removed while Toki was closed are synced on launch.
 		a.watchAll()
+		if len(a.lib.FolderList()) > 0 {
+			a.refresh()
+		}
 		// Warm the thumbnails of an existing library while the window is up.
 		a.prewarm(a.lib.Snapshot())
 	})

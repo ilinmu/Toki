@@ -210,42 +210,6 @@ func (m *flowModel) firstHeader(top float32) int {
 	})
 }
 
-// animatedThumbTarget springs the card width when the small / medium / large
-// choice changes, so the wall rearranges as a motion instead of a jump.
-func (a *app) animatedThumbTarget(c *ui.Context) float32 {
-	target := a.thumbTarget()
-	if reducedMotion(c) || instantMotion(c) {
-		a.thumbShown, a.thumbVel = target, 0
-		a.thumbAnimating = false
-		return target
-	}
-	now := c.Now()
-	if a.thumbShown == 0 {
-		a.thumbShown, a.thumbVel = target, 0
-		a.thumbAnimLast = now
-		return target
-	}
-	if !a.thumbAnimating {
-		if a.thumbShown == target {
-			return target
-		}
-		a.thumbAnimating = true
-		a.thumbAnimLast = now
-		a.thumbs.SetLimitFor(int(target))
-	}
-	dt := now.Sub(a.thumbAnimLast).Seconds()
-	a.thumbAnimLast = now
-	v, vel := springStep(float64(a.thumbShown), float64(target), a.thumbVel, dt, thumbSpringK, thumbSpringC)
-	a.thumbShown, a.thumbVel = float32(v), vel
-	if springAtRest(float64(a.thumbShown), float64(target), a.thumbVel) {
-		a.thumbShown, a.thumbVel = target, 0
-		a.thumbAnimating = false
-		return target
-	}
-	c.After(16 * time.Millisecond)
-	return a.thumbShown
-}
-
 // prefetchFlow queues the thumbnails of the screens around the viewport, so a
 // fast scroll usually finds them in memory before they are drawn. The margin
 // is kept in check so a jump never floods the worker queue.
@@ -350,7 +314,7 @@ func (a *app) libraryView(c *ui.Context) {
 	} else {
 		a.railDrag = false
 	}
-	target := a.animatedThumbTarget(c)
+	target := a.thumbTarget()
 	model := a.flowFor(innerW, target)
 	reflowRaw, reflowEased, reflowActive := a.stepFlowReflow(c, model, innerW, a.libScroll.Y, winH)
 
@@ -367,7 +331,9 @@ func (a *app) libraryView(c *ui.Context) {
 					scrollY := a.libScroll.Y
 					viewport := winH
 					top, bottom := scrollY-200, scrollY+viewport
-					a.prefetchFlow(model, top, bottom)
+					if !reflowActive {
+						a.prefetchFlow(model, top, bottom)
+					}
 					ui.Box(c).Width(model.width).Height(model.height).Ref(&a.flowRef).Children(func() {
 						if a.layout == 0 {
 							for i := model.firstHeader(top); i < len(model.headers); i++ {
@@ -417,6 +383,7 @@ func (a *app) stepFlowReflow(c *ui.Context, model *flowModel, innerW, scrollY, w
 	if rf.prevKey == "" {
 		rf.prevKey = sig
 		rf.prevInnerW = int(innerW)
+		rf.prevThumbSize = a.set.ThumbSize
 		return 1, 1, false
 	}
 	if sig == rf.prevKey {
@@ -427,8 +394,13 @@ func (a *app) stepFlowReflow(c *ui.Context, model *flowModel, innerW, scrollY, w
 			rf.prevInnerW = int(innerW)
 		}
 	} else {
+		rf.sizeChange = a.set.ThumbSize != rf.prevThumbSize
+		if rf.sizeChange {
+			a.thumbs.SetLimitFor(a.thumbPixels())
+		}
 		rf.prevKey = sig
 		rf.prevInnerW = int(innerW)
+		rf.prevThumbSize = a.set.ThumbSize
 		kb := rf.nextKeyboard
 		rf.nextKeyboard = false
 		if a.hasRendered && !instantMotion(c) && len(rf.prevCards) > 0 {
@@ -499,6 +471,9 @@ func (a *app) stepFlowReflow(c *ui.Context, model *flowModel, innerW, scrollY, w
 		return 1, 1, false
 	}
 	c.AnimationFrame()
+	if rf.sizeChange {
+		return raw, motionEase(raw), true
+	}
 	return raw, reflowEase(raw), true
 }
 
@@ -558,9 +533,6 @@ func (a *app) viewHeader(c *ui.Context) {
 // scopeInfo names the place the library shows.
 func (a *app) scopeInfo() (eyebrow, title, subtitle string) {
 	n := len(a.photos)
-	if a.mode == 1 {
-		return "时间轴", "时间轴", fmt.Sprintf("%d 张照片 · 每行一张，最新的在上", n)
-	}
 	if q := strings.TrimSpace(a.query); q != "" {
 		return "搜索", "“" + q + "”", fmt.Sprintf("%d 张匹配照片", n)
 	}
@@ -630,9 +602,7 @@ func (a *app) libraryToolbar(c *ui.Context) {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "排列").FontSize(12).TextColor(p.textSecondary)
 				arrangeKey := "grid"
-				if a.mode == 1 {
-					arrangeKey = "timeline"
-				} else if a.layout == 1 {
+				if a.layout == 1 {
 					arrangeKey = "masonry"
 				}
 				arrRow := ui.Row(c).Gap(4).AlignItems(ui.Center).Ref(&a.arrangeRowRef)
@@ -652,11 +622,6 @@ func (a *app) libraryToolbar(c *ui.Context) {
 					if masonryBtn.Clicked() {
 						a.mode, a.layout = 0, 1
 						a.saveLayout()
-					}
-					timeBtn := a.iconButtonPill(c, icons.clock, "时间轴列表 (⌘3)", arrangeKey == "timeline", pillDrawn)
-					a.arrangePill.record("timeline", timeBtn, arrBox)
-					if timeBtn.Clicked() {
-						a.mode = 1
 					}
 					a.arrangePill.draw(c, p.selected, ui.Transparent, 0, 6)
 				})
@@ -739,7 +704,7 @@ func (a *app) photoCard(c *ui.Context, card flowCard, reflowActive bool, reflowR
 			dy := from.Y - card.y
 			sx := from.W / max(card.w, 1)
 			sy := from.H / max(card.h, 1)
-			crossRow := abs32(dy) > card.h*0.5 && abs32(dx) > card.w*1.2
+			crossRow := !a.flowReflow.sizeChange && abs32(dy) > card.h*0.5 && abs32(dx) > card.w*1.2
 			var tx, ty float32
 			var curSX, curSY float32 = 1, 1
 			op := float32(1)
@@ -810,7 +775,7 @@ func (a *app) photoCard(c *ui.Context, card flowCard, reflowActive bool, reflowR
 				// The picture, cropped to the card.
 				pic := ui.Box(c).FillWidth().Height(card.h - 4 - labelH).Clip().Background(p.imageMat)
 				pic.Children(func() {
-					if bmp, ready := a.thumbs.Bitmap(ph.Path, ph.ModUnix, a.thumbPixels(), ph.Edit); ready {
+					if bmp, ready := a.thumbs.BitmapMode(ph.Path, ph.ModUnix, a.thumbPixels(), ph.Edit, reflowActive); ready {
 						ui.Image(c, bmp).Fit(ui.Cover).FillWidth().Height(card.h - 4 - labelH)
 					} else {
 						ui.Box(c).Fill().Center().Children(func() {
@@ -1192,109 +1157,4 @@ func clamp32(v, lo, hi float32) float32 {
 		return hi
 	}
 	return v
-}
-
-// timelineView is the one-column timeline, newest first, with the month over
-// the first photo of each month. Only the rows in sight are built: a spacer
-// gives the scroll container its full height.
-func (a *app) timelineView(c *ui.Context) {
-	p := a.paletteNow()
-	n := len(a.photos)
-	if n == 0 {
-		a.emptyLibrary(c)
-		return
-	}
-	const rowH float32 = 64
-	const rowStep float32 = rowH + 8
-	rowsH := float32(n)*rowStep - 8
-	winW, _ := c.Size()
-	contentW := winW - sidebarWidth - 1
-	if a.inspectorOpen {
-		contentW -= inspectorWidth + 1
-	}
-	if contentW < 200 {
-		contentW = 200
-	}
-	rowsW := contentW - flowPaddingX*2
-
-	// The rows box's committed position tells us which part of the timeline is
-	// on screen, whatever the height of the header above it is.
-	rowsBox := c.Resolve(a.timelineRef).Bounds()
-	scrollBox := c.Resolve(a.timelineScrollRef).Bounds()
-	top, bottom := float32(0), float32(900)
-	if rowsBox.H > 0 && scrollBox.H > 0 {
-		top = clamp32(scrollBox.Y-rowsBox.Y, 0, rowsH)
-		bottom = top + scrollBox.H
-	}
-	first := int(top/rowStep) - 1
-	if first < 0 {
-		first = 0
-	}
-	last := int(bottom/rowStep) + 2
-	if last > n {
-		last = n
-	}
-
-	ui.Column(c).Grow(1).Background(p.stage).Children(func() {
-		ui.Scroll(c).Grow(1).TrackScroll(&a.timelineScroll).Ref(&a.timelineScrollRef).Children(func() {
-			ui.Column(c).Padding(24, flowPaddingX).Gap(8).Children(func() {
-				a.viewHeader(c)
-				ui.Box(c).Width(rowsW).Height(rowsH).Ref(&a.timelineRef).Children(func() {
-					for i := first; i < last; i++ {
-						ph := a.photos[i]
-						startOfMonth := i == 0 || monthLabel(a.photos[i-1]) != monthLabel(ph)
-						row := ui.ButtonBase(c).Absolute().Left(0).Top(float32(i)*rowStep).
-							Width(rowsW).Height(rowH).Padding(8, 12).Gap(12).Radius(6).
-							AlignItems(ui.Center).Label(ph.Name)
-						if a.sel.Has(ph.Path) {
-							row = row.Background(p.selected)
-						} else if row.Hovered() {
-							row = row.Background(p.hover)
-						}
-						row.Children(func() {
-							if startOfMonth {
-								ui.Text(c, monthLabel(ph)).FontSize(13).Bold().Width(96)
-							} else {
-								ui.Spacer(c).Width(96)
-							}
-							var thumb ui.Element
-							if bmp, ready := a.thumbs.Bitmap(ph.Path, ph.ModUnix, 160, ph.Edit); ready {
-								thumb = ui.Image(c, bmp).Size(56, 56).Fit(ui.Cover).Radius(4)
-							} else {
-								thumb = ui.Box(c).Size(56, 56).Radius(4).Background(p.imageMat)
-							}
-							a.recordPhotoRect(ph.Path, thumb)
-							ui.Column(c).Gap(2).Grow(1).Children(func() {
-								ui.Text(c, ph.Name).FontSize(13).SingleLine()
-								sub := ph.Taken().Format("2006-01-02 15:04")
-								if len(ph.Tags) > 0 {
-									sub += " · " + strings.Join(ph.Tags, ", ")
-								}
-								ui.Text(c, sub).FontSize(11).TextColor(p.textSecondary).SingleLine()
-							})
-							if ph.Favorite {
-								glyph(c, icons.heartFilled, 14, p.favorite)
-							}
-							if ph.Stars > 0 {
-								ui.Row(c).Gap(1).Children(func() {
-									for s := 0; s < ph.Stars; s++ {
-										glyph(c, icons.starFilled, 11, p.rating)
-									}
-								})
-							}
-						})
-						if row.Clicked() {
-							a.choosePhoto(ph.Path, false)
-						}
-						if row.DoubleClicked() {
-							a.sel.Clear()
-							a.sel.Add(ph.Path)
-							a.current = ph.Path
-							a.openViewer(ph.Path)
-						}
-					}
-				})
-			})
-		})
-	})
 }

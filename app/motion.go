@@ -14,14 +14,14 @@ var (
 )
 
 const (
-	durExpandMouse     = 340 * time.Millisecond
-	durExpandKey       = 240 * time.Millisecond
+	durExpandMouse     = 280 * time.Millisecond
+	durExpandKey       = 220 * time.Millisecond
 	durPanelMouse      = 260 * time.Millisecond
 	durPanelKey        = 200 * time.Millisecond
 	durPillMouse       = 270 * time.Millisecond
 	durPillKey         = 200 * time.Millisecond
-	durReflowMouse     = 300 * time.Millisecond
-	durReflowKey       = 220 * time.Millisecond
+	durReflowMouse     = 260 * time.Millisecond
+	durReflowKey       = 200 * time.Millisecond
 	durViewerStepMouse = 250 * time.Millisecond
 	durViewerStepKey   = 180 * time.Millisecond
 	durReduceMotion    = 150 * time.Millisecond
@@ -425,16 +425,34 @@ type reflowGhost struct {
 
 // flowReflowState tracks FLIP geometry for photo wall arrangement, sort, filter, and search changes.
 type flowReflowState struct {
-	prevKey      string
-	prevInnerW   int
-	prevCards    map[string]ui.Rect
-	fromCards    map[string]ui.Rect
-	curCards     map[string]ui.Rect
-	exiting      []reflowGhost
-	active       bool
-	startedAt    time.Time
-	duration     time.Duration
-	nextKeyboard bool
+	prevKey       string
+	prevInnerW    int
+	prevThumbSize int
+	sizeChange    bool
+	prevCards     map[string]ui.Rect
+	fromCards     map[string]ui.Rect
+	curCards      map[string]ui.Rect
+	exiting       []reflowGhost
+	active        bool
+	startedAt     time.Time
+	duration      time.Duration
+	nextKeyboard  bool
+}
+
+// heroBitmap returns an already-cached bitmap for p without triggering heavy
+// full-resolution decodes during active hero open/close animation frames.
+func (a *app) heroBitmap(c *ui.Context, p *Photo, want int) (*ui.Bitmap, bool) {
+	if b := a.gifFrame(c, p, want); b != nil {
+		return b, true
+	}
+	st := a.viewEdit(p)
+	if b, ok := a.thumbs.Peek(p.Path, p.ModUnix, want, st); ok {
+		return b, true
+	}
+	if b, _, ok := a.thumbs.LatestBitmap(p.Path, p.ModUnix, st); ok {
+		return b, true
+	}
+	return a.previewBitmap(p, want)
 }
 
 func (a *app) recordPhotoRect(path string, el ui.Element) {
@@ -550,7 +568,7 @@ func (a *app) lightboxCloseOverlay(c *ui.Context) {
 		return
 	}
 	w, h := c.Size()
-	bmp, ready := a.photoBitmap(c, p, previewFor(w, h, 1))
+	bmp, ready := a.heroBitmap(c, p, previewFor(w, h, 1))
 	from := a.lightHero.fromRect
 
 	bgOp := fadeOutEarly(raw)

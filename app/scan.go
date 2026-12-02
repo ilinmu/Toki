@@ -136,6 +136,32 @@ func (a *app) scanFolder(root string, progress func(done int)) scanStats {
 	return st
 }
 
+// forgetPaths removes missing or forgotten photos from the library, clears any
+// active selection on them, and leaves single-photo views if one was shown.
+func (a *app) forgetPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	gone := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		gone[p] = true
+		a.sel.Remove(p)
+	}
+	a.lib.Forget(paths)
+	if gone[a.current] {
+		a.current = ""
+		if a.lightbox {
+			a.lightbox = false
+		}
+		if a.mode == 2 {
+			a.mode = 0
+			a.editOpen = false
+			a.draftFor = ""
+		}
+	}
+	a.viewKey = ""
+}
+
 // prune forgets photos whose files are gone.
 func (a *app) prune() int {
 	var gone []string
@@ -144,9 +170,26 @@ func (a *app) prune() int {
 			gone = append(gone, p.Path)
 		}
 	}
-	if len(gone) > 0 {
-		a.lib.Forget(gone)
+	a.forgetPaths(gone)
+	return len(gone)
+}
+
+// pruneIn forgets photos belonging to dir whose local files no longer exist,
+// provided dir itself is still reachable (so unmounted drives are not wiped).
+func (a *app) pruneIn(dir string) int {
+	if _, err := os.Stat(dir); err != nil {
+		return 0
 	}
+	var gone []string
+	for _, p := range a.lib.Snapshot() {
+		if p.Root != dir {
+			continue
+		}
+		if _, err := os.Stat(p.Path); err != nil {
+			gone = append(gone, p.Path)
+		}
+	}
+	a.forgetPaths(gone)
 	return len(gone)
 }
 

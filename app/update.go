@@ -197,6 +197,28 @@ func (a *app) checkForUpdates(manual bool) {
 	}()
 }
 
+// checkForUpdatesInline starts a manual check while keeping the settings dialog
+// open and displaying progress and results inline instead of opening a second modal.
+func (a *app) checkForUpdatesInline() {
+	if a.updPhase == updateInstalled {
+		return
+	}
+	a.updManual = true
+	a.updErr = ""
+	if !a.updRunning.Load() {
+		a.updPhase = updateChecking
+	}
+	a.refreshUI()
+	if a.updRunning.Swap(true) {
+		return
+	}
+	engine := a.upd
+	go func() {
+		up, err := requestUpdate(engine)
+		a.dispatch(func() { a.finishUpdateCheck(up, err) })
+	}()
+}
+
 // requestUpdate asks the engine for a newer version. It runs off the main
 // thread, as the check's network requests do.
 func requestUpdate(engine updateEngine) (*remoteUpdate, error) {

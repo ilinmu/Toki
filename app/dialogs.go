@@ -162,22 +162,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 				a.saveSettings()
 			}
 			ui.Divider(c)
-			ui.Text(c, "软件更新").FontSize(11).Bold().TextColor(t.TextMuted)
-			if ui.Checkbox(c, &a.set.AutoCheckUpdate, "自动检查更新（每 24 小时）").Changed() {
-				a.saveSettings()
-				a.startUpdates()
-			}
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, a.updateSummary()).FontSize(11).TextColor(t.TextMuted).Grow(1).Wrap()
-				checkBtn := ui.Button(c, "检查更新…")
-				if checkBtn.Clicked() {
-					// The update panel is a modal of its own: the settings
-					// close so the two do not stack.
-					a.setModalOrigin(checkBtn, false)
-					a.settingsOpen = false
-					a.checkForUpdates(true)
-				}
-			})
+			a.settingsUpdateSection(c)
 			ui.Divider(c)
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Textf(c, "缩略图缓存：%.1f MB", float64(a.thumbs.size())/(1<<20)).FontSize(11).TextColor(t.TextMuted).Grow(1)

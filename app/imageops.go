@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"golang.org/x/image/bmp"
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
@@ -146,61 +147,40 @@ func fitSize(w, h, maxW, maxH int) (int, int) {
 	return int(math.Max(1, math.Round(float64(w)*scale))), int(math.Max(1, math.Round(float64(h)*scale)))
 }
 
-// resize scales img to w×h with an area filter, so pictures shown small keep
-// their detail instead of dropping pixels.
+// thumbFitSize scales (w, h) so its shorter side reaches target (without
+// upscaling), ensuring square-cropped grid cards keep sharp Retina detail on
+// portrait and wide photos alike while bounding extreme panoramas.
+func thumbFitSize(w, h, target int) (int, int) {
+	if w <= 0 || h <= 0 || target <= 0 {
+		return w, h
+	}
+	short := min(w, h)
+	if short <= target {
+		return w, h
+	}
+	scale := float64(target) / float64(short)
+	nw := int(math.Max(1, math.Round(float64(w)*scale)))
+	nh := int(math.Max(1, math.Round(float64(h)*scale)))
+	maxLong := min(target*2, 1280)
+	if max(nw, nh) > maxLong {
+		return fitSize(w, h, maxLong, maxLong)
+	}
+	return nw, nh
+}
+
+// resize scales img to w×h with Catmull-Rom resampling, keeping faces and fine
+// details sharp at small thumbnail sizes.
 func resize(img image.Image, w, h int) *image.RGBA {
 	if w <= 0 || h <= 0 {
 		return image.NewRGBA(image.Rect(0, 0, 0, 0))
 	}
 	src := toRGBA(img)
 	sb := src.Bounds()
-	sw, sh := sb.Dx(), sb.Dy()
-	if sw == w && sh == h {
+	if sb.Dx() == w && sb.Dy() == h {
 		return src
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	scaleX := float64(sw) / float64(w)
-	scaleY := float64(sh) / float64(h)
-	for y := 0; y < h; y++ {
-		y0 := int(float64(y) * scaleY)
-		y1 := int(math.Ceil(float64(y+1) * scaleY))
-		if y1 <= y0 {
-			y1 = y0 + 1
-		}
-		if y1 > sh {
-			y1 = sh
-		}
-		for x := 0; x < w; x++ {
-			x0 := int(float64(x) * scaleX)
-			x1 := int(math.Ceil(float64(x+1) * scaleX))
-			if x1 <= x0 {
-				x1 = x0 + 1
-			}
-			if x1 > sw {
-				x1 = sw
-			}
-			var r, g, b, a, n uint32
-			for yy := y0; yy < y1; yy++ {
-				row := src.Pix[yy*src.Stride:]
-				for xx := x0; xx < x1; xx++ {
-					p := row[xx*4:]
-					r += uint32(p[0])
-					g += uint32(p[1])
-					b += uint32(p[2])
-					a += uint32(p[3])
-					n++
-				}
-			}
-			if n == 0 {
-				continue
-			}
-			o := dst.Pix[y*dst.Stride+x*4:]
-			o[0] = uint8(r / n)
-			o[1] = uint8(g / n)
-			o[2] = uint8(b / n)
-			o[3] = uint8(a / n)
-		}
-	}
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, sb, xdraw.Src, nil)
 	return dst
 }
 

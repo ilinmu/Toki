@@ -59,15 +59,6 @@ func (a *app) openViewerFrom(path string, keyboard bool) {
 	} else {
 		a.lightHero.active = false
 	}
-	if a.win == nil || a.win.IsFullScreen() {
-		return
-	}
-	win := a.win
-	a.lightWasFull = true
-	// Full screen runs the system's transition: asking for it from another
-	// goroutine lets this frame draw first, instead of holding the window
-	// while the desktop animates it.
-	go win.SetFullScreen(true)
 }
 
 // showInViewer shows one photo of the ones being browsed, fitted and unzoomed.
@@ -132,13 +123,6 @@ func (a *app) closeLightboxInput(keyboard bool) {
 	} else {
 		a.lightHero.active = false
 	}
-	if !a.lightWasFull || a.win == nil {
-		a.lightWasFull = false
-		return
-	}
-	a.lightWasFull = false
-	win := a.win
-	go win.SetFullScreen(false)
 }
 
 // viewerShortcuts handles the keys that work while a photo shows over the
@@ -233,6 +217,9 @@ func (a *app) viewViewer(c *ui.Context) {
 		}
 	}
 
+	var heroBmp *ui.Bitmap
+	var heroReady bool
+
 	ui.Column(c).Fill().Background(bgCol).Children(func() {
 		topWrap := ui.Box(c).FillWidth().Opacity(chromeOp)
 		topWrap.Children(func() {
@@ -256,7 +243,14 @@ func (a *app) viewViewer(c *ui.Context) {
 			})
 			area.Children(func() {
 				a.animateZoom(c)
-				bmp, ready := a.lightboxBitmap(c, p, areaW, areaH)
+				var bmp *ui.Bitmap
+				var ready bool
+				if heroActive {
+					bmp, ready = a.heroBitmap(c, p, previewFor(areaW, areaH, 1))
+				} else {
+					bmp, ready = a.lightboxBitmap(c, p, areaW, areaH)
+				}
+				heroBmp, heroReady = bmp, ready
 				if !ready {
 					ui.Box(c).Fill().Center().Children(func() {
 						ui.Text(c, "载入中…").FontSize(12).TextColor(viewerMuted)
@@ -280,6 +274,10 @@ func (a *app) viewViewer(c *ui.Context) {
 				cx := w/2 + float32(px)
 				cy := barTop + 1 + areaBoxH/2 + float32(py)
 				a.lightDispRect = ui.Rect{X: cx - dispW/2, Y: cy - dispH/2, W: dispW, H: dispH}
+
+				if heroActive && !reducedMotion(c) {
+					return
+				}
 
 				ui.Box(c).Fill().Center().Children(func() {
 					if stepActive && a.viewerStep.prevPath != "" && a.viewerStep.prevPath != p.Path {
@@ -305,28 +303,7 @@ func (a *app) viewViewer(c *ui.Context) {
 
 					img := ui.Image(c, bmp).Size(dispW, dispH).Translate(float32(px), float32(py))
 					if heroActive {
-						if reducedMotion(c) {
-							img = img.Opacity(heroRaw)
-						} else {
-							from := a.lightHero.fromRect
-							dst := a.lightDispRect
-							dx := (from.X + from.W/2) - (dst.X + dst.W/2)
-							dy := (from.Y + from.H/2) - (dst.Y + dst.H/2)
-							sx := from.W / max(dst.W, 1)
-							sy := from.H / max(dst.H, 1)
-							tx := dx * (1 - heroEased)
-							ty := dy * (1 - heroEased)
-							csx := lerp32(sx, 1, heroEased)
-							csy := lerp32(sy, 1, heroEased)
-							rad := lerp32(a.lightHero.fromRadius, a.lightHero.toRadius, heroEased)
-							img = img.TransformOrigin(0.5, 0.5).Translate(tx, ty).Scale(csx, csy).Radius(rad)
-							a.lightHero.curRect = ui.Rect{
-								X: dst.X + tx + (dst.W*(1-csx))/2,
-								Y: dst.Y + ty + (dst.H*(1-csy))/2,
-								W: dst.W * csx,
-								H: dst.H * csy,
-							}
-						}
+						img = img.Opacity(heroRaw)
 					} else if stepActive {
 						inOp := clamp01f(stepRaw / 0.65)
 						inDX := float32(a.viewerStep.dir) * 32 * (1 - stepEased)
@@ -351,6 +328,16 @@ func (a *app) viewViewer(c *ui.Context) {
 			a.viewerFooter(c, p, areaW, areaH)
 		})
 	})
+
+	if heroActive && !reducedMotion(c) && heroReady && heroBmp != nil && a.lightDispRect.W > 0 {
+		cur := rectLerp(a.lightHero.fromRect, a.lightDispRect, heroEased)
+		rad := lerp32(a.lightHero.fromRadius, a.lightHero.toRadius, heroEased)
+		a.lightHero.curRect = cur
+		ui.Box(c).Absolute().Left(cur.X).Top(cur.Y).Size(cur.W, cur.H).
+			Radius(rad).Clip().IgnoreInput(true).AccessHidden(true).Children(func() {
+			ui.Image(c, heroBmp).Fit(ui.Cover).Fill()
+		})
+	}
 }
 
 // viewerTop is the bar over the stage: the way out, what is shown, and what
@@ -582,7 +569,7 @@ func (a *app) viewerFooter(c *ui.Context, p *Photo, areaW, areaH float32) {
 			last = len(photos)
 		}
 		ui.ScrollHorizontal(c).Grow(1).TrackScroll(&a.filmScroll).Ref(&a.filmScrollRef).Children(func() {
-			filmBox := ui.Box(c).Width(totalW).Height(64).Ref(&a.filmBoxRef)
+			filmBox := ui.Box(c).Width(totalW).Height(74).Ref(&a.filmBoxRef)
 			filmBoxBounds := c.Resolve(a.filmBoxRef).LayoutBounds()
 			filmBox.Children(func() {
 				a.filmPill.sync(c, p.Path)
@@ -591,23 +578,40 @@ func (a *app) viewerFooter(c *ui.Context, p *Photo, areaW, areaH float32) {
 				for i := first; i < last; i++ {
 					ph := photos[i]
 					active := ph.Path == p.Path
-					thumb := ui.ButtonBase(c).Absolute().Left(float32(i)*filmStep).Top(0).
-						Size(64, 64).Padding(0).Radius(4).Clip().
-						Border(1, ui.Transparent).Background(ui.RGB(16, 21, 28)).
-						Label(ph.Name).Tooltip(ph.Name)
-					if active && !pillDrawn {
-						thumb = thumb.Border(1, a.paletteNow().accent)
-					} else if !active && thumb.Hovered() {
-						thumb = thumb.Border(1, ui.RGBA(255, 255, 255, 0.35))
+					slotX := float32(i) * filmStep
+					var thumb ui.Element
+					if active {
+						thumb = ui.ButtonBase(c).Absolute().Left(slotX).Top(0).
+							Size(64, 64).Padding(2).Radius(5).Clip().
+							Background(viewerBgColor).
+							Label(ph.Name).Tooltip(ph.Name)
+						if !pillDrawn {
+							thumb = thumb.Border(2, ui.RGB(255, 255, 255))
+						}
+					} else {
+						thumb = ui.ButtonBase(c).Absolute().Left(slotX+4).Top(4).
+							Size(56, 56).Padding(0).Radius(4).Clip().
+							Border(1, ui.RGBA(255, 255, 255, 0.14)).Background(ui.RGB(16, 21, 28)).
+							Label(ph.Name).Tooltip(ph.Name)
+						if thumb.Hovered() {
+							thumb = thumb.Opacity(0.85).Border(1, ui.RGBA(255, 255, 255, 0.45))
+						} else {
+							thumb = thumb.Opacity(0.45)
+						}
 					}
 					thumb.Children(func() {
-						if bmp, ready := a.thumbs.Bitmap(ph.Path, ph.ModUnix, 160, ph.Edit); ready {
-							im := ui.Image(c, bmp).Fit(ui.Cover).Fill()
+						if bmp, ready := a.thumbs.Bitmap(ph.Path, ph.ModUnix, 360, ph.Edit); ready {
+							im := ui.Image(c, bmp).Fit(ui.Cover).Fill().Radius(3)
 							if filmGlideX != 0 {
 								im.Translate(filmGlideX, 0)
 							}
 						}
 					})
+					if active {
+						ui.Box(c.Key("film-active-dot")).Absolute().Left(slotX+18).Top(68).
+							Size(28, 3).Radius(2).Background(a.paletteNow().accent).
+							IgnoreInput(true).AccessHidden(true)
+					}
 					a.filmPill.record(ph.Path, thumb, filmBoxBounds)
 					if thumb.Clicked() {
 						prevPath := a.current
@@ -621,7 +625,7 @@ func (a *app) viewerFooter(c *ui.Context, p *Photo, areaW, areaH float32) {
 						}
 					}
 				}
-				a.filmPill.draw(c, ui.Transparent, a.paletteNow().accent, 2, 4)
+				a.filmPill.draw(c, ui.Transparent, ui.RGB(255, 255, 255), 2, 5)
 			})
 		})
 

@@ -1,14 +1,12 @@
 package main
 
-// The springs that move the thumbnail width and the viewer's zoom. They follow
-// a mass-spring-damper model, as MyGo's own spring animations do: a little
-// overshoot makes the motion feel elastic instead of starting and stopping
-// abruptly. The step is split so a long frame cannot make the spring explode.
+// The spring that moves the viewer's zoom. It follows a mass-spring-damper
+// model, as MyGo's own spring animations do: a little overshoot makes the
+// motion feel elastic instead of starting and stopping abruptly. The step is
+// split so a long frame cannot make the spring explode.
 const (
-	thumbSpringK = 230.0
-	thumbSpringC = 24.0
-	zoomSpringK  = 190.0
-	zoomSpringC  = 23.0
+	zoomSpringK = 190.0
+	zoomSpringC = 23.0
 )
 
 // springStep advances one value toward target over dt seconds.

@@ -181,15 +181,6 @@ func TestViewsRender(t *testing.T) {
 		t.Fatal("the sidebar is missing")
 	}
 
-	a.mode = 1
-	timeline := ui.NewTester(a.view, 1100, 720)
-	if !timeline.HasText("beach.png") {
-		t.Fatalf("the timeline does not show the photo: %q", timeline.Texts())
-	}
-	if !timeline.HasText(monthLabel(a.lib.Get(path))) {
-		t.Fatalf("the timeline has no month heading: %q", timeline.Texts())
-	}
-
 	a.mode = 2
 	a.current = path
 	one := ui.NewTester(a.view, 1100, 720)

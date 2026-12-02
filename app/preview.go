@@ -27,7 +27,7 @@ func (a *app) previewBitmap(p *Photo, want int) (*ui.Bitmap, bool) {
 		return b, true
 	}
 	// Whatever this photo showed last, even the grid's thumbnail.
-	if b, ok := a.thumbs.Latest(p.Path, p.ModUnix); ok {
+	if b, _, ok := a.thumbs.LatestBitmap(p.Path, p.ModUnix, st); ok {
 		return b, true
 	}
 	return nil, false

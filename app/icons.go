@@ -13,7 +13,7 @@ var icons = struct {
 	star, starFilled, edit, sliders, rotateLeft, rotateRight        *ui.SVG
 	undo, redo, check, x, play, pause, expand, download, trash, tag *ui.SVG
 	grid, masonry, moon, sun, camera                                *ui.SVG
-	gear                                                            *ui.SVG
+	gear, refresh                                                   *ui.SVG
 	minus                                                           *ui.SVG
 }{
 	search:       svgIcon(`<circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.2 4.2"></path>`),
@@ -53,6 +53,7 @@ var icons = struct {
 	camera:       svgIcon(`<path d="M4 8.5h3l1.5-2h7l1.5 2h3v10H4v-10Z"></path><circle cx="12" cy="13" r="3.2"></circle>`),
 	minus:        svgIcon(`<path d="M5 12h14"></path>`),
 	gear:         svgIcon(`<path d="M12.9 2.6h-1.8a1.8 1.8 0 0 0-1.8 1.8v.2a1.8 1.8 0 0 1-.9 1.6l-.4.2a1.8 1.8 0 0 1-1.8 0l-.2-.1a1.8 1.8 0 0 0-2.5.7l-.9 1.6a1.8 1.8 0 0 0 .7 2.4l.2.1a1.8 1.8 0 0 1 .9 1.6v.4a1.8 1.8 0 0 1-.9 1.6l-.2.1a1.8 1.8 0 0 0-.7 2.4l.9 1.6a1.8 1.8 0 0 0 2.5.7l.2-.1a1.8 1.8 0 0 1 1.8 0l.4.2a1.8 1.8 0 0 1 .9 1.6v.2a1.8 1.8 0 0 0 1.8 1.8h1.8a1.8 1.8 0 0 0 1.8-1.8v-.2a1.8 1.8 0 0 1 .9-1.6l.4-.2a1.8 1.8 0 0 1 1.8 0l.2.1a1.8 1.8 0 0 0 2.5-.7l.9-1.6a1.8 1.8 0 0 0-.7-2.4l-.2-.1a1.8 1.8 0 0 1-.9-1.6v-.4a1.8 1.8 0 0 1 .9-1.6l.2-.1a1.8 1.8 0 0 0 .7-2.4l-.9-1.6a1.8 1.8 0 0 0-2.5-.7l-.2.1a1.8 1.8 0 0 1-1.8 0l-.4-.2a1.8 1.8 0 0 1-.9-1.6v-.2a1.8 1.8 0 0 0-1.8-1.8Z"></path><circle cx="12" cy="12" r="2.9"></circle>`),
+	refresh:      svgIcon(`<path d="M21 12a9 9 0 0 0-15.4-6.4L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 15.4 6.4L21 16"></path><path d="M16 16h5v5"></path>`),
 }
 
 // brandMark is the window's mark: a lens, a pinwheel and a shutter, drawn

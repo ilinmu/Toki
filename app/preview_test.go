@@ -112,15 +112,9 @@ func TestPreview(t *testing.T) {
 	edit.Frame()
 	save("ui-edit.png", edit)
 
-	// The timeline.
-	a.mode = 1
-	a.editOpen = false
-	timeline := ui.NewTester(a.view, 1180, 760)
-	timeline.Frame()
-	save("ui-timeline.png", timeline)
-
 	// The export dialog.
 	a.mode = 0
+	a.editOpen = false
 	a.exportOpen = true
 	dialog := ui.NewTester(a.view, 1180, 760)
 	dialog.Frame()
