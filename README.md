@@ -8,13 +8,13 @@ A local-first photo library, built as a native desktop app in pure Go.
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Homepage](https://img.shields.io/badge/homepage-ilinmu.github.io%2FToki-5b9bff)](https://ilinmu.github.io/Toki/)
 
-当前版本：**v0.1.7** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.7) · [项目主页](https://ilinmu.github.io/Toki/)
+当前版本：**v0.1.8** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.8) · [项目主页](https://ilinmu.github.io/Toki/)
 
 ![网格视图（浅色）](docs/screenshots/grid-light.png)
 
 ## 特性
 
-- **照片墙**：网格按日期分组、瀑布流按最矮列、时间轴；布局、侧栏计数按变更缓存，滚动时只构建可见卡片 / 行 / 胶片条，缩略图在后台加载，万级照片也能立刻打开。
+- **照片墙**：网格按日期分组、瀑布流按最矮列；布局、侧栏计数按变更缓存，滚动时只构建可见卡片 / 胶片条，缩略图采用 Retina 清晰度（360 / 480 / 640px `CatmullRom` 重采样）并在后台加载，万级照片也能立刻打开。
 - **查看器**：深色舞台、胶片条、滚轮（含高分辨率鼠标）以光标为中心缩放（10%–800%）、拖动平移、幻灯片。
 - **Finder 双击打开**：已注册 JPEG / PNG / GIF / BMP / WebP / TIFF 的扩展名与系统类型（UTI），把图片的「打开方式」设为 Toki 并「始终以此方式打开」后，同格式的照片都从这里打开。库外的照片以它所在的文件夹作为临时片夹：胶片条与左右键切换的是这个文件夹里的图片，不写入图库；只有收藏它，这一张才加入资料库。
 - **整理**：星标、收藏、标签（右键可删除）、相册、按文件夹与年份浏览、组合搜索（文本 × 星级 × 来源 × 排序 × 筛选）。
@@ -25,7 +25,7 @@ A local-first photo library, built as a native desktop app in pure Go.
 - **元数据**：读 EXIF（相机、ISO、光圈、曝光、焦距、GPS、拍摄时间）；写 XMP（JPEG 内嵌，其它格式写边车）。
 - **监视文件夹**：新照片自动出现；原文件永远只读；导入后在后台预生成缩略图与小预览，减少首次浏览的「载入中」。
 - **格式**：JPEG、PNG、GIF（动画会播放）、BMP、WebP、TIFF。
-- **应用内更新**：菜单「检查更新…」比对签名发布的最新版本，面板里读更新说明、点「立即更新」下载并校验签名，
+- **应用内更新**：菜单「检查更新…」或在设置弹窗内直接内联检查签名发布的最新版本，阅读更新说明、点「立即更新」下载并校验签名，
   重启后运行新版本；设置里可以打开「自动检查更新（每 24 小时）」，发现新版本时标题栏出现提示。
 - **连续过渡与无障碍**：胶囊滑动、卡片展开至查看器 / 详情、照片墙 FLIP 重排、侧栏滑入与控件锚定弹窗均采用快起慢收过渡，键盘操作进一步缩短时长；开启系统「减弱动态效果」时自动收敛为约 150ms 淡入淡出。
 - **纯本地**：照片与资料库都不上传、无账号、无遥测；库保存在 `~/Library/Application Support/Toki/`
@@ -117,8 +117,8 @@ make build   # 当前平台的安装包
 | ⌘⇧K          | 命令面板                           |
 | ⇧⌘L          | 深色 / 浅色外观                    |
 | ⇧⌘I          | 显示或隐藏照片信息                 |
-| ⌘1 / ⌘2 / ⌘3 | 网格 / 瀑布流 / 时间轴             |
-| ⌘O / ⌘R / ⌘E | 导入文件夹 / 刷新库 / 导出         |
+| ⌘1 / ⌘2 | 网格 / 瀑布流                     |
+| ⌘O / ⌘R / ⌘E | 导入文件夹 / 同步本地文件夹 / 导出 |
 | ⇧⌘N          | 新建相册                           |
 | ⌘A           | 全选                               |
 | F            | 收藏当前照片                       |
