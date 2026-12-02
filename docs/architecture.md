@@ -16,13 +16,15 @@ app/
 │                      旋转/翻转/拉直/裁剪、JPEG 写出（透明铺白）、水印、指纹
 ├── anim.go            动画 GIF：合成帧、按延时播放、长动画跳帧限内存
 ├── confetti.go        收藏时的彩纸：自绘粒子、弹道与淡出
+├── motion.go          连续性过渡底座：共享选中胶囊、卡片展开/退回、FLIP 重排、锚定弹窗与 ReduceMotion
+├── spring.go          质量-弹簧-阻尼步进（缩略图尺寸与查看器缩放）
 ├── thumbs.go          缩略图：磁盘缓存 + 内存 LRU（GPU 位图）+ 后台工作池
 ├── actions.go         菜单、导入/刷新、星标、移出库、写元数据、全屏、文件监视、Finder 定位
 ├── export.go          导出管线与命名
 ├── update.go          更新策略：检查的时机与间隔、阶段、下载与重启（界面在 ui_update.go）
 ├── dialogs.go         导出 / 设置 / 相册 / 标签 / 更新 五个模态
 ├── ui_*.go            标题栏、侧栏、照片墙、检查器、查看器、更新面板、控件与主题
-├── *_test.go          单元测试 + 视图测试 + 截图渲染
+├── *_test.go          单元测试 + 视图测试 + 连续过渡测试（motion_test.go）+ 截图渲染
 ├── mygo.json          应用标识、版本与打包配置
 └── resources/icon.png 图标
 ```
@@ -66,9 +68,10 @@ Library{Folders,Photos,Albums,Tags,Prints}   // Prints: 指纹 → 路径，用�
 `anim.go` 用 `gif.DecodeAll` 合成每一帧（含 disposal），按每帧延时播放；为限制内存，
 帧数上限 120、总像素约 40 MP、边长上限 1200，超出的长动画按步长跳帧并合并延时。
 
-## 渲染与编辑
+## 渲染、过渡与编辑
 
-查看器的滚轮缩放是缓出动画：目标缩放立即更新，画面用约 150ms 的 ease-out 追上；拖动会停在当前画面。
+- **连续过渡（`motion.go`）**：选中胶囊滑动（`pillTrack`）、卡片 ↔ 查看器 / 单张详情展开退回（`heroTransition`）、可见照片墙 FLIP 重排（`flowReflowState`，窗口 resize 与断点折叠静态豁免）、侧栏与控件锚定弹窗均以 `c.Now()` 驱动并在开启 `Preferences.ReduceMotion` 时自动退化为约 150ms 淡入淡出。
+- **查看器缩放**：滚轮与按钮缩放通过质量-弹簧-阻尼（`spring.go`）追赶目标；拖动会停在当前画面。
 
 `renderEdit(img, st)` 顺序固定：**旋转 90° 步进 → 水平/垂直翻转 → 拉直（双线性，扩边）→ 裁剪（归一化矩形）**。
 编辑面板把改动写在草稿（`app.draft`）上，预览键用草稿，「应用」才落地成一个可撤销步骤。
@@ -134,7 +137,8 @@ Dock 保持同一个图标）。签名与发布由 `go tool mygo build` 完成�
 
 `go test ./...` 覆盖：扫描/增量/去重/清理、库往返、相册/标签/筛选、EXIF 解析（合成 TIFF）、
 XMP 写入与替换、旋转/翻转/裁剪/拉直/缩放、导出（尺寸档位、应用的编辑）、撤销重做、
-文件监视（真实文件系统事件）、三种视图的无窗口渲染（`ui.NewTester`）+ 文案断言。
+文件监视（真实文件系统事件）、三种视图的无窗口渲染（`ui.NewTester`）+ 文案断言，
+以及全部 10 类连续过渡与 `ReduceMotion` / 无障碍验收（`motion_test.go`）。
 
 `TestPreview` 是手工工具：把真实库渲染成 PNG 便于目视检查（`TOKI_PREVIEW_DATA` / `TOKI_PREVIEW_OUT`）。
 

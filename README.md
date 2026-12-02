@@ -8,7 +8,7 @@ A local-first photo library, built as a native desktop app in pure Go.
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Homepage](https://img.shields.io/badge/homepage-ilinmu.github.io%2FToki-5b9bff)](https://ilinmu.github.io/Toki/)
 
-当前版本：**v0.1.6** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.6) · [项目主页](https://ilinmu.github.io/Toki/)
+当前版本：**v0.1.7** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.7) · [项目主页](https://ilinmu.github.io/Toki/)
 
 ![网格视图（浅色）](docs/screenshots/grid-light.png)
 
@@ -27,6 +27,7 @@ A local-first photo library, built as a native desktop app in pure Go.
 - **格式**：JPEG、PNG、GIF（动画会播放）、BMP、WebP、TIFF。
 - **应用内更新**：菜单「检查更新…」比对签名发布的最新版本，面板里读更新说明、点「立即更新」下载并校验签名，
   重启后运行新版本；设置里可以打开「自动检查更新（每 24 小时）」，发现新版本时标题栏出现提示。
+- **连续过渡与无障碍**：胶囊滑动、卡片展开至查看器 / 详情、照片墙 FLIP 重排、侧栏滑入与控件锚定弹窗均采用快起慢收过渡，键盘操作进一步缩短时长；开启系统「减弱动态效果」时自动收敛为约 150ms 淡入淡出。
 - **纯本地**：照片与资料库都不上传、无账号、无遥测；库保存在 `~/Library/Application Support/Toki/`
   （Linux 为 `~/.config/Toki/`）。唯一的联网是检查更新，默认关闭（见 [`docs/updates.md`](docs/updates.md)）。
 
@@ -82,7 +83,7 @@ MYGO_UPDATER_PRIVATE_KEY="$(cat ~/Library/Application\ Support/mygo/update-keys/
 | 层 | 选择 | 说明 |
 | --- | --- | --- |
 | 语言 | Go 1.27+ | 单二进制，`CGO_ENABLED=0`，没有 Electron / Node / 前端运行时 |
-| UI 与窗口 | [MyGo 0.8](https://github.com/egoist/mygo) | 原生控件、自绘标题栏、菜单、文件监视与打包（`.app` / `.dmg` / `.deb` / `.exe`），纯 Go 无 cgo |
+| UI 与窗口 | [MyGo 0.11](https://github.com/egoist/mygo) | 原生控件、自绘标题栏、菜单、文件监视与打包（`.app` / `.dmg` / `.deb` / `.exe`），纯 Go 无 cgo |
 | 图像 | `image/jpeg` / `image/png` / `image/gif`，`golang.org/x/image/{bmp,webp,tiff}` | 解码、方向校正、面积平均缩放、编辑渲染；动画 GIF 按帧合成与播放 |
 | 数据 | JSON + 原子 rename | `library.json`、`settings.json`，无数据库；缩略图为磁盘 JPEG + 内存 LRU |
 | 元数据 | 自写 EXIF / XMP | 解析 JPEG APP1，写 XMP（JPEG 内嵌，其它格式 `.xmp` 边车） |
