@@ -8,7 +8,7 @@ A local-first photo library, built as a native desktop app in pure Go.
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Homepage](https://img.shields.io/badge/homepage-ilinmu.github.io%2FToki-5b9bff)](https://ilinmu.github.io/Toki/)
 
-当前版本：**v0.1.5** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.5) · [项目主页](https://ilinmu.github.io/Toki/)
+当前版本：**v0.1.6** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.6) · [项目主页](https://ilinmu.github.io/Toki/)
 
 ![网格视图（浅色）](docs/screenshots/grid-light.png)
 
