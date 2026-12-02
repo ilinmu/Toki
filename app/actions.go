@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // menu is the application's menu bar: the standard menus, and the items that
@@ -22,16 +23,24 @@ func (a *app) menu() *mygo.Menu {
 			{Label: "导入文件夹…", Accelerator: "CmdOrCtrl+O", Click: func(*mygo.MenuItem, *mygo.Window) { a.addFolder() }},
 			{Label: "刷新库", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) { a.refresh() }},
 			mygo.Separator(),
-			{Label: "导出…", Accelerator: "CmdOrCtrl+E", Click: func(*mygo.MenuItem, *mygo.Window) { a.openExport() }},
+			{Label: "导出…", Accelerator: "CmdOrCtrl+E", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.setModalOrigin(ui.Element{}, true)
+				a.openExport()
+			}},
 			{Label: "写入文件元数据", Click: func(*mygo.MenuItem, *mygo.Window) { a.writeMetadataForSelection() }},
 			mygo.Separator(),
 			{Label: "新建相册…", Accelerator: "CmdOrCtrl+Shift+N", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.setModalOrigin(ui.Element{}, true)
 				a.albumName, a.albumDesc = "", ""
 				a.newAlbumOpen = true
 			}},
-			{Label: "加入相册…", Click: func(*mygo.MenuItem, *mygo.Window) { a.albumOpen = true }},
+			{Label: "加入相册…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.setModalOrigin(ui.Element{}, true)
+				a.albumOpen = true
+			}},
 			{Label: "给选中照片加标签…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				if len(a.target()) > 0 {
+					a.setModalOrigin(ui.Element{}, true)
 					a.tagOpen = true
 				}
 			}},
@@ -48,28 +57,63 @@ func (a *app) menu() *mygo.Menu {
 		}},
 		{Role: mygo.RoleEditMenu},
 		{Role: mygo.RoleViewMenu, Submenu: []*mygo.MenuItem{
-			{Label: "网格排列", Accelerator: "CmdOrCtrl+1", Click: func(*mygo.MenuItem, *mygo.Window) { a.mode, a.layout = 0, 0; a.saveLayout() }},
-			{Label: "瀑布流排列", Accelerator: "CmdOrCtrl+2", Click: func(*mygo.MenuItem, *mygo.Window) { a.mode, a.layout = 0, 1; a.saveLayout() }},
-			{Label: "时间轴", Accelerator: "CmdOrCtrl+3", Click: func(*mygo.MenuItem, *mygo.Window) { a.mode = 1 }},
+			{Label: "网格排列", Accelerator: "CmdOrCtrl+1", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.arrangePill.markKeyboard()
+				a.flowReflow.nextKeyboard = true
+				a.mode, a.layout = 0, 0
+				a.saveLayout()
+			}},
+			{Label: "瀑布流排列", Accelerator: "CmdOrCtrl+2", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.arrangePill.markKeyboard()
+				a.flowReflow.nextKeyboard = true
+				a.mode, a.layout = 0, 1
+				a.saveLayout()
+			}},
+			{Label: "时间轴", Accelerator: "CmdOrCtrl+3", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.arrangePill.markKeyboard()
+				a.mode = 1
+			}},
 			mygo.Separator(),
-			{Label: "照片信息", Accelerator: "CmdOrCtrl+Shift+I", Click: func(*mygo.MenuItem, *mygo.Window) { a.inspectorOpen = !a.inspectorOpen }},
+			{Label: "照片信息", Accelerator: "CmdOrCtrl+Shift+I", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.inspectorKeyboard = true
+				a.inspectorOpen = !a.inspectorOpen
+			}},
 			{Label: "搜索照片…", Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.focusSearch = true
 				if a.mode == 2 {
-					a.mode = 0
+					a.closeOneUp(true)
 				}
 			}},
-			{Label: "命令面板…", Accelerator: "CmdOrCtrl+Shift+K", Click: func(*mygo.MenuItem, *mygo.Window) { a.openCommand() }},
+			{Label: "命令面板…", Accelerator: "CmdOrCtrl+Shift+K", Click: func(*mygo.MenuItem, *mygo.Window) { a.openCommandFrom(true) }},
 			mygo.Separator(),
-			{Label: "小缩略图", Accelerator: "CmdOrCtrl+9", Click: func(*mygo.MenuItem, *mygo.Window) { a.set.ThumbSize = 0; a.saveSettings() }},
-			{Label: "中缩略图", Accelerator: "CmdOrCtrl+0", Click: func(*mygo.MenuItem, *mygo.Window) { a.set.ThumbSize = 1; a.saveSettings() }},
-			{Label: "大缩略图", Click: func(*mygo.MenuItem, *mygo.Window) { a.set.ThumbSize = 2; a.saveSettings() }},
+			{Label: "小缩略图", Accelerator: "CmdOrCtrl+9", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.thumbSizePill.markKeyboard()
+				a.flowReflow.nextKeyboard = true
+				a.set.ThumbSize = 0
+				a.saveSettings()
+			}},
+			{Label: "中缩略图", Accelerator: "CmdOrCtrl+0", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.thumbSizePill.markKeyboard()
+				a.flowReflow.nextKeyboard = true
+				a.set.ThumbSize = 1
+				a.saveSettings()
+			}},
+			{Label: "大缩略图", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.set.ThumbSize = 2
+				a.saveSettings()
+			}},
 			mygo.Separator(),
 			{Label: "全选", Accelerator: "CmdOrCtrl+A", Click: func(*mygo.MenuItem, *mygo.Window) { a.selectAll() }},
 			{Label: "全屏查看", Accelerator: "CmdOrCtrl+Ctrl+F", Click: func(*mygo.MenuItem, *mygo.Window) { a.toggleFullScreen() }},
 			mygo.Separator(),
-			{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkForUpdates(true) }},
-			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.settingsOpen = true }},
+			{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.setModalOrigin(ui.Element{}, true)
+				a.checkForUpdates(true)
+			}},
+			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.setModalOrigin(ui.Element{}, true)
+				a.settingsOpen = true
+			}},
 		}},
 		{Role: mygo.RoleWindowMenu},
 	})
@@ -240,9 +284,7 @@ func (a *app) selectAll() {
 
 // openPhoto shows one photo alone.
 func (a *app) openPhoto(path string) {
-	a.current = path
-	a.mode = 2
-	a.editOpen = false
+	a.openPhotoFrom(path, false)
 }
 
 // starSelection gives every chosen photo n stars, or none for 0.

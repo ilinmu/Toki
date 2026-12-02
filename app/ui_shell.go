@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -57,9 +58,12 @@ func (a *app) titlebar(c *ui.Context) {
 				a.addFolder()
 			}
 			if a.iconButton(c, icons.sidebar, "显示或隐藏照片信息 (⇧⌘I)", a.inspectorOpen).Clicked() {
+				a.inspectorKeyboard = false
 				a.inspectorOpen = !a.inspectorOpen
 			}
-			if a.iconButton(c, icons.gear, "设置", false).Clicked() {
+			gearBtn := a.iconButton(c, icons.gear, "设置", false)
+			if gearBtn.Clicked() {
+				a.setModalOrigin(gearBtn, false)
 				a.settingsOpen = true
 			}
 		})
@@ -87,13 +91,28 @@ func (a *app) searchField(c *ui.Context) {
 			a.libScroll.ScrollTo(0, 0, ui.Smooth)
 		}
 		if a.query != "" {
-			if a.iconButton(c, icons.x, "清除搜索", false).Clicked() {
+			clearBtn := a.iconButton(c.Key("search-clear"), icons.x, "清除搜索", false).
+				Transition(ui.ElementTransition{
+					Duration:     150 * time.Millisecond,
+					Ease:         motionEase,
+					Enter:        &ui.Motion{Opacity: 0, Scale: 0.9},
+					Exit:         &ui.Motion{Opacity: 0, Scale: 0.9},
+					ExitDuration: 120 * time.Millisecond,
+				})
+			if clearBtn.Clicked() {
 				a.query = ""
 				a.viewKey = ""
 				a.focusSearch = true
 			}
 		} else {
-			ui.Text(c, "⌘K").FontSize(11).TextColor(p.textDisabled)
+			ui.Text(c, "⌘K").Key("search-hint").FontSize(11).TextColor(p.textDisabled).
+				Transition(ui.ElementTransition{
+					Duration:     150 * time.Millisecond,
+					Ease:         motionEase,
+					Enter:        &ui.Motion{Opacity: 0, Scale: 0.9},
+					Exit:         &ui.Motion{Opacity: 0, Scale: 0.9},
+					ExitDuration: 120 * time.Millisecond,
+				})
 		}
 	})
 }
@@ -152,25 +171,34 @@ func (a *app) sidebar(c *ui.Context) {
 	p := a.paletteNow()
 	d := a.library()
 	counts := d.counts
+	activeNav := a.nav
+	if a.mode != 0 && activeNav == "all" {
+		activeNav = ""
+	}
+	if activeNav == "" && a.mode == 0 {
+		activeNav = "all"
+	}
 	ui.Column(c).Width(sidebarWidth).Shrink(0).Background(p.chrome).Children(func() {
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(16, 8).Gap(8).Children(func() {
+			col := ui.Column(c).Padding(16, 8).Gap(8).Ref(&a.sidebarListRef)
+			containerBox := c.Resolve(a.sidebarListRef).LayoutBounds()
+			col.Children(func() {
+				a.sidebarPill.sync(c, activeNav)
+				pillDrawn := a.sidebarPill.willDraw()
+
+				navItem := func(key, label string, ic *ui.SVG, count int, on bool) {
+					b := a.navButtonPill(c, label, ic, count, on, pillDrawn)
+					a.sidebarPill.record(key, b, containerBox)
+					if b.Clicked() {
+						a.navigate(key)
+					}
+				}
 				ui.Column(c).Gap(4).Children(func() {
-					if a.navButton(c, "全部照片", icons.image, counts.all, a.mode == 0 && a.nav == "all").Clicked() {
-						a.navigate("all")
-					}
-					if a.navButton(c, "最近添加", icons.clock, counts.recent, a.nav == "recent").Clicked() {
-						a.navigate("recent")
-					}
-					if a.navButton(c, "收藏", icons.heart, counts.favorites, a.nav == "favorites").Clicked() {
-						a.navigate("favorites")
-					}
-					if a.navButton(c, "星标照片", icons.star, counts.stars, a.nav == "stars").Clicked() {
-						a.navigate("stars")
-					}
-					if a.navButton(c, "已编辑", icons.edit, counts.edited, a.nav == "edited").Clicked() {
-						a.navigate("edited")
-					}
+					navItem("all", "全部照片", icons.image, counts.all, a.mode == 0 && a.nav == "all")
+					navItem("recent", "最近添加", icons.clock, counts.recent, a.nav == "recent")
+					navItem("favorites", "收藏", icons.heart, counts.favorites, a.nav == "favorites")
+					navItem("stars", "星标照片", icons.star, counts.stars, a.nav == "stars")
+					navItem("edited", "已编辑", icons.edit, counts.edited, a.nav == "edited")
 				})
 				// The timeline is not a place of its own in the sidebar: the
 				// arrangement buttons in the toolbar and View > 时间轴 (⌘3)
@@ -180,7 +208,9 @@ func (a *app) sidebar(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					a.sectionLabel(c, "我的相册")
 					ui.Spacer(c).Grow(1)
-					if a.iconButton(c, icons.plus, "新建相册", false).Clicked() {
+					plusBtn := a.iconButton(c, icons.plus, "新建相册", false)
+					if plusBtn.Clicked() {
+						a.setModalOrigin(plusBtn, false)
 						a.albumName = ""
 						a.albumDesc = ""
 						a.newAlbumOpen = true
@@ -192,10 +222,12 @@ func (a *app) sidebar(c *ui.Context) {
 					}
 					for _, al := range d.albums {
 						al := al
-						on := a.nav == "album:"+al.id
-						b := a.albumButton(c, al.name, al.tint, al.count, on)
+						key := "album:" + al.id
+						on := a.nav == key
+						b := a.albumButtonPill(c, al.name, al.tint, al.count, on, pillDrawn)
+						a.sidebarPill.record(key, b, containerBox)
 						if b.Clicked() {
-							a.navigate("album:" + al.id)
+							a.navigate(key)
 						}
 						b.ContextMenu(func(m *ui.Menu) {
 							if m.Item("从中移出选中的照片").Disabled(len(a.selected()) == 0).Chosen() {
@@ -214,9 +246,11 @@ func (a *app) sidebar(c *ui.Context) {
 					ui.Column(c).Gap(2).Children(func() {
 						for _, row := range d.tags {
 							row := row
-							b := a.navButton(c, row.name, icons.tag, row.count, a.nav == "tag:"+row.name)
+							key := "tag:" + row.name
+							b := a.navButtonPill(c, row.name, icons.tag, row.count, a.nav == key, pillDrawn)
+							a.sidebarPill.record(key, b, containerBox)
 							if b.Clicked() {
-								a.navigate("tag:" + row.name)
+								a.navigate(key)
 							}
 							b.ContextMenu(func(m *ui.Menu) {
 								if m.Item("删除标签「" + row.name + "」").Chosen() {
@@ -238,9 +272,11 @@ func (a *app) sidebar(c *ui.Context) {
 					ui.Column(c).Gap(2).Children(func() {
 						for _, row := range d.folders {
 							row := row
-							b := a.navButton(c, filepath.Base(row.path), icons.folder, row.count, a.nav == "folder:"+row.path)
+							key := "folder:" + row.path
+							b := a.navButtonPill(c, filepath.Base(row.path), icons.folder, row.count, a.nav == key, pillDrawn)
+							a.sidebarPill.record(key, b, containerBox)
 							if b.Clicked() {
-								a.navigate("folder:" + row.path)
+								a.navigate(key)
 							}
 							b.ContextMenu(func(m *ui.Menu) {
 								if m.Item("移除文件夹「" + filepath.Base(row.path) + "」…").Chosen() {
@@ -256,12 +292,16 @@ func (a *app) sidebar(c *ui.Context) {
 					ui.Column(c).Gap(2).Children(func() {
 						for _, row := range d.years {
 							row := row
-							if a.navButton(c, row.year+" 年", icons.camera, row.count, a.nav == "year:"+row.year).Clicked() {
-								a.navigate("year:" + row.year)
+							key := "year:" + row.year
+							b := a.navButtonPill(c, row.year+" 年", icons.camera, row.count, a.nav == key, pillDrawn)
+							a.sidebarPill.record(key, b, containerBox)
+							if b.Clicked() {
+								a.navigate(key)
 							}
 						}
 					})
 				}
+				a.sidebarPill.draw(c, p.selected, ui.Transparent, 0, 6)
 			})
 		})
 
@@ -307,7 +347,8 @@ func (a *app) statusbar(c *ui.Context) {
 		if chosen > 0 {
 			text = fmt.Sprintf("%d 张照片 · 已选 %d 张", n, chosen)
 		}
-		ui.Text(c, text).FontSize(12).TextColor(p.textSecondary)
+		ui.Text(c, text).FontSize(12).TextColor(p.textSecondary).
+			ContentTransition(ui.ContentTransition{Numeric: true})
 		if a.scanning {
 			ui.Textf(c, "正在扫描… %s", a.scanMsg).FontSize(12).TextColor(p.accent)
 		}
@@ -323,19 +364,40 @@ func (a *app) statusbar(c *ui.Context) {
 		}
 		ui.Spacer(c).Grow(1)
 		if chosen > 0 {
-			if a.quietButton(c, "打星", icons.star).Clicked() {
+			batchAnim := func(i int) ui.ElementTransition {
+				return ui.ElementTransition{
+					Animation: &ui.Animation{
+						Duration: 220 * time.Millisecond,
+						Ease:     motionEase,
+						Delay:    time.Duration(i) * staggerStep,
+					},
+					Enter:        &ui.Motion{X: 12, Opacity: 0},
+					Exit:         &ui.Motion{Opacity: 0},
+					ExitDuration: 120 * time.Millisecond,
+					ExitDelay:    -1,
+				}
+			}
+			starBtn := a.quietButton(c.Key("batch-star"), "打星", icons.star).Transition(batchAnim(0))
+			if starBtn.Clicked() {
 				a.starSelection(1)
 			}
-			if a.quietButton(c, "标签", icons.tag).Clicked() {
+			tagBtn := a.quietButton(c.Key("batch-tag"), "标签", icons.tag).Transition(batchAnim(1))
+			if tagBtn.Clicked() {
+				a.setModalOrigin(tagBtn, false)
 				a.tagOpen = true
 			}
-			if a.quietButton(c, "加入相册", icons.albums).Clicked() {
+			albumBtn := a.quietButton(c.Key("batch-album"), "加入相册", icons.albums).Transition(batchAnim(2))
+			if albumBtn.Clicked() {
+				a.setModalOrigin(albumBtn, false)
 				a.albumOpen = true
 			}
-			if a.quietButton(c, "导出", icons.download).Clicked() {
+			exportBtn := a.quietButton(c.Key("batch-export"), "导出", icons.download).Transition(batchAnim(3))
+			if exportBtn.Clicked() {
+				a.setModalOrigin(exportBtn, false)
 				a.openExport()
 			}
-			if a.quietButton(c, "移出库", icons.trash).Clicked() {
+			forgetBtn := a.quietButton(c.Key("batch-forget"), "移出库", icons.trash).Transition(batchAnim(4))
+			if forgetBtn.Clicked() {
 				a.forgetSelected()
 			}
 		}
@@ -381,10 +443,13 @@ func (a *app) deleteAlbum(id string) {
 	a.status = "相册已删除"
 }
 
-// openCommand opens the command palette with an empty query.
-func (a *app) openCommand() {
+// openCommandFrom opens the command palette with an empty query.
+func (a *app) openCommandFrom(keyboard bool) {
 	a.commandOpen = true
 	a.commandQuery = ""
+	a.commandSel = 0
+	a.commandPill = pillTrack{}
+	a.modalKeyboard = keyboard
 }
 
 // commandPalette is the search over photos, albums, tags and folders, over a
@@ -394,19 +459,57 @@ func (a *app) commandPalette(c *ui.Context) {
 		return
 	}
 	p := a.paletteNow()
+	results := a.commandResults()
+	if a.commandSel >= len(results) {
+		a.commandSel = max(0, len(results)-1)
+	}
+
 	ui.Modal(c, &a.commandOpen, func() {
-		ui.Column(c).Width(560).Radius(10).Border(1, p.borderStrong).Background(p.elevated).
-			Clip().Children(func() {
+		if len(results) > 0 {
+			if c.Shortcut(0, ui.KeyDown) {
+				if a.commandSel+1 < len(results) {
+					a.commandSel++
+					a.commandPill.markKeyboard()
+				}
+			}
+			if c.Shortcut(0, ui.KeyUp) {
+				if a.commandSel > 0 {
+					a.commandSel--
+					a.commandPill.markKeyboard()
+				}
+			}
+			if c.Shortcut(0, ui.KeyEnter) {
+				if a.commandSel >= 0 && a.commandSel < len(results) {
+					a.runCommand(results[a.commandSel])
+					return
+				}
+			}
+		}
+		panel := ui.Column(c).Key("command-palette").Width(560).Radius(10).
+			Border(1, p.borderStrong).Background(p.elevated).Clip()
+		if a.hasRendered {
+			panel = panel.Transition(ui.ElementTransition{
+				Duration:     durPanelKey,
+				Ease:         motionEase,
+				Enter:        &ui.Motion{Y: -10, Scale: 0.97, Opacity: 0},
+				Exit:         &ui.Motion{Y: -6, Scale: 0.98, Opacity: 0},
+				ExitDuration: 140 * time.Millisecond,
+			})
+		}
+		panel.Children(func() {
 			ui.Row(c).Height(48).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 				glyph(c, icons.search, 18, p.textSecondary)
 				input := ui.TextInput(c, &a.commandQuery).AutoFocus().
 					Placeholder("搜索照片、相册、标签或文件夹").Grow(1).Label("搜索")
-				_ = input
+				if input.Changed() {
+					a.commandSel = 0
+				}
 				ui.Text(c, "esc").FontSize(11).TextColor(p.textDisabled)
 			})
 			a.hairline(c, false)
-			ui.Column(c).Gap(2).Padding(8).Children(func() {
-				results := a.commandResults()
+			listCol := ui.Column(c).Gap(2).Padding(8).Ref(&a.commandListRef)
+			listBox := c.Resolve(a.commandListRef).LayoutBounds()
+			listCol.Children(func() {
 				if len(results) == 0 {
 					ui.Column(c).Padding(16).Gap(4).Children(func() {
 						ui.Text(c, "没有找到匹配的内容").FontSize(13)
@@ -414,14 +517,27 @@ func (a *app) commandPalette(c *ui.Context) {
 					})
 					return
 				}
+				activeKey := results[a.commandSel].key
+				a.commandPill.sync(c, activeKey)
+				pillDrawn := a.commandPill.willDraw()
+
 				for i, r := range results {
 					r := r
-					on := i == 0
-					row := ui.ButtonBase(c).Height(44).Padding(0, 8).Gap(10).Radius(6).Label(r.title)
-					if on {
-						row = row.Background(p.selected)
-					}
+					on := i == a.commandSel
+					row := ui.ButtonBase(c.Key(r.key)).Height(44).Padding(0, 8).Gap(10).Radius(6).Label(r.title).
+						Transition(ui.ElementTransition{
+							Position:     true,
+							Duration:     180 * time.Millisecond,
+							Ease:         ui.EaseInOut,
+							Enter:        &ui.Motion{Y: 6, Opacity: 0},
+							Exit:         &ui.Motion{Opacity: 0},
+							ExitDuration: 90 * time.Millisecond,
+						})
 					if row.Hovered() {
+						a.commandSel = i
+						on = true
+					}
+					if on && !pillDrawn {
 						row = row.Background(p.selected)
 					}
 					row.Children(func() {
@@ -433,10 +549,12 @@ func (a *app) commandPalette(c *ui.Context) {
 							ui.Text(c, r.sub).FontSize(11).TextColor(p.textSecondary).SingleLine()
 						})
 					})
+					a.commandPill.record(r.key, row, listBox)
 					if row.Clicked() {
 						a.runCommand(r)
 					}
 				}
+				a.commandPill.draw(c, p.selected, ui.Transparent, 0, 6)
 			})
 			a.hairline(c, false)
 			ui.Row(c).Height(32).Padding(0, 12).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -449,6 +567,7 @@ func (a *app) commandPalette(c *ui.Context) {
 
 // commandResult is one row of the palette.
 type commandResult struct {
+	key        string
 	title, sub string
 	icon       *ui.SVG
 	run        func()
@@ -477,6 +596,7 @@ func (a *app) commandResults() []commandResult {
 		}
 		p := p
 		add(commandResult{
+			key:   "photo:" + p.Path,
 			title: p.Name,
 			sub:   p.Taken().Format("2006-01-02 15:04") + " · " + filepath.Base(filepath.Dir(p.Path)),
 			icon:  icons.image,
@@ -495,6 +615,7 @@ func (a *app) commandResults() []commandResult {
 		}
 		al := al
 		add(commandResult{
+			key:   "album:" + al.id,
 			title: al.name,
 			sub:   "相册",
 			icon:  icons.albums,
@@ -510,6 +631,7 @@ func (a *app) commandResults() []commandResult {
 		}
 		tag := row.name
 		add(commandResult{
+			key:   "tag:" + tag,
 			title: tag,
 			sub:   "标签",
 			icon:  icons.tag,
@@ -525,6 +647,7 @@ func (a *app) commandResults() []commandResult {
 		}
 		dir := row.path
 		add(commandResult{
+			key:   "folder:" + dir,
 			title: filepath.Base(dir),
 			sub:   dir,
 			icon:  icons.folder,

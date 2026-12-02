@@ -211,6 +211,41 @@ type app struct {
 	// the function itself in tests, which have no event loop.
 	dispatch func(func())
 
+	// Animation & continuous transition state.
+	hasRendered       bool
+	lastWinW          float32
+	photoRects        map[string]ui.Rect
+	sidebarPill       pillTrack
+	sidebarListRef    ui.Handle
+	filterPill        pillTrack
+	filterRowRef      ui.Handle
+	arrangePill       pillTrack
+	arrangeRowRef     ui.Handle
+	thumbSizePill     pillTrack
+	thumbSegRef       ui.Handle
+	filmPill          pillTrack
+	filmGlideStart    float32
+	filmGlideAt       time.Time
+	commandPill       pillTrack
+	commandListRef    ui.Handle
+	commandSel        int
+	editTabPill       pillTrack
+	editTabRowRef     ui.Handle
+	lastEditTab       int
+	editTabDir        int
+	lightHero         heroTransition
+	lightDispRect     ui.Rect
+	viewerStep        viewerStepAnim
+	oneUpHero         heroTransition
+	oneUpDispRect     ui.Rect
+	contentBoxRef     ui.Handle
+	oneUpStep         viewerStepAnim
+	flowReflow        flowReflowState
+	inspectorKeyboard bool
+	editKeyboard      bool
+	modalOrigin       ui.Rect
+	modalKeyboard     bool
+
 	// Work in progress.
 	scanning       bool
 	scanMsg        string
@@ -236,6 +271,12 @@ func newAppAt(dataDir string) *app {
 		form:          exportForm{},
 		upd:           signedUpdates{},
 		dispatch:      mygo.RunOnMain,
+		photoRects:    make(map[string]ui.Rect),
+		filterPill:    pillTrack{horizontal: true},
+		arrangePill:   pillTrack{horizontal: true},
+		thumbSizePill: pillTrack{horizontal: true},
+		filmPill:      pillTrack{horizontal: true},
+		editTabPill:   pillTrack{horizontal: true},
 	}
 	if err := a.lib.Load(); err != nil {
 		log.Printf("library: %v", err)
@@ -538,10 +579,18 @@ func (a *app) view(c *ui.Context) {
 	a.rebuild()
 	a.drainOpenedFiles()
 	a.applyTheme(c)
+	winW, _ := c.Size()
+	bpChanged := a.lastWinW > 0 && (a.lastWinW >= 1000) != (winW >= 1000)
+	if a.lastWinW > 0 && winW != a.lastWinW {
+		// Static exemption: window resize and responsive breakpoint switches must not animate.
+		c.DisableAnimations()
+	}
 	if a.lightbox {
 		a.viewerShortcuts(c)
 		a.viewViewer(c)
 		a.confettiLayer(c)
+		a.hasRendered = true
+		a.lastWinW = winW
 		return
 	}
 	a.shortcuts(c)
@@ -549,22 +598,29 @@ func (a *app) view(c *ui.Context) {
 		a.titlebar(c)
 		// A narrow window folds the inspector away, as the prototype does:
 		// the photos need the room more than the properties do.
-		winW, _ := c.Size()
 		showInspector := a.inspectorOpen && winW >= 1000 && !(a.mode == 2 && a.editOpen)
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 			a.sidebar(c)
 			a.hairline(c, true)
-			a.content(c)
+			ui.Column(c).Grow(1).Clip().Ref(&a.contentBoxRef).Children(func() {
+				a.content(c)
+				a.oneUpCloseOverlay(c)
+			})
 			if showInspector {
 				a.hairline(c, true)
-				a.inspector(c)
+				a.inspectorPanel(c, bpChanged)
 			}
 		})
 		a.statusbar(c)
 	})
 	a.dialogs(c)
 	a.commandPalette(c)
+	a.lightboxCloseOverlay(c)
 	a.confettiLayer(c)
+	a.hasRendered = true
+	a.lastWinW = winW
+	a.inspectorKeyboard = false
+	a.editKeyboard = false
 }
 
 // content is the middle column: the library, the timeline or one photo.
@@ -589,6 +645,7 @@ func (a *app) shortcuts(c *ui.Context) {
 		a.refresh()
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyE) {
+		a.setModalOrigin(ui.Element{}, true)
 		a.openExport()
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyK) {
@@ -596,36 +653,42 @@ func (a *app) shortcuts(c *ui.Context) {
 		// library as it is typed.
 		a.focusSearch = true
 		if a.mode == 2 {
-			a.mode = 0
+			a.closeOneUp(true)
 		}
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyK) {
-		a.openCommand()
+		a.openCommandFrom(true)
 	}
 	if c.Shortcut(ui.Cmd, ui.Key1) {
+		a.arrangePill.markKeyboard()
+		a.flowReflow.nextKeyboard = true
 		a.mode, a.layout = 0, 0
 		a.saveLayout()
 	}
 	if c.Shortcut(ui.Cmd, ui.Key2) {
+		a.arrangePill.markKeyboard()
+		a.flowReflow.nextKeyboard = true
 		a.mode, a.layout = 0, 1
 		a.saveLayout()
 	}
 	if c.Shortcut(ui.Cmd, ui.Key3) {
+		a.arrangePill.markKeyboard()
 		a.mode = 1
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		a.toggleTheme()
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyI) {
+		a.inspectorKeyboard = true
 		a.inspectorOpen = !a.inspectorOpen
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
 		if a.query != "" {
+			a.flowReflow.nextKeyboard = true
 			a.query = ""
 			a.viewKey = ""
 		} else if a.mode == 2 {
-			a.mode = 0
-			a.current = ""
+			a.closeOneUp(true)
 		}
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyA) && a.mode != 2 {

@@ -214,9 +214,15 @@ func (m *flowModel) firstHeader(top float32) int {
 // choice changes, so the wall rearranges as a motion instead of a jump.
 func (a *app) animatedThumbTarget(c *ui.Context) float32 {
 	target := a.thumbTarget()
+	if reducedMotion(c) || instantMotion(c) {
+		a.thumbShown, a.thumbVel = target, 0
+		a.thumbAnimating = false
+		return target
+	}
+	now := c.Now()
 	if a.thumbShown == 0 {
 		a.thumbShown, a.thumbVel = target, 0
-		a.thumbAnimLast = time.Now()
+		a.thumbAnimLast = now
 		return target
 	}
 	if !a.thumbAnimating {
@@ -224,10 +230,9 @@ func (a *app) animatedThumbTarget(c *ui.Context) float32 {
 			return target
 		}
 		a.thumbAnimating = true
-		a.thumbAnimLast = time.Now()
+		a.thumbAnimLast = now
 		a.thumbs.SetLimitFor(int(target))
 	}
-	now := time.Now()
 	dt := now.Sub(a.thumbAnimLast).Seconds()
 	a.thumbAnimLast = now
 	v, vel := springStep(float64(a.thumbShown), float64(target), a.thumbVel, dt, thumbSpringK, thumbSpringC)
@@ -347,6 +352,7 @@ func (a *app) libraryView(c *ui.Context) {
 	}
 	target := a.animatedThumbTarget(c)
 	model := a.flowFor(innerW, target)
+	reflowRaw, reflowEased, reflowActive := a.stepFlowReflow(c, model, innerW, a.libScroll.Y, winH)
 
 	ui.Column(c).Grow(1).Background(p.stage).Children(func() {
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
@@ -372,6 +378,13 @@ func (a *app) libraryView(c *ui.Context) {
 								a.groupHeading(c, hd, model.width)
 							}
 						}
+						if reflowActive && len(a.flowReflow.exiting) > 0 {
+							a.drawReflowGhosts(c, reflowRaw, reflowEased)
+						}
+						nextPrev := make(map[string]ui.Rect, 64)
+						if a.flowReflow.curCards == nil {
+							a.flowReflow.curCards = make(map[string]ui.Rect, 64)
+						}
 						for k := model.firstVisible(top); k < len(model.order); k++ {
 							card := model.cards[model.order[k]]
 							if card.y > bottom {
@@ -380,8 +393,10 @@ func (a *app) libraryView(c *ui.Context) {
 							if card.y+card.h < top {
 								continue
 							}
-							a.photoCard(c, card)
+							nextPrev[card.p.Path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
+							a.photoCard(c, card, reflowActive, reflowRaw, reflowEased)
 						}
+						a.flowReflow.prevCards = nextPrev
 					})
 				})
 			})
@@ -392,6 +407,125 @@ func (a *app) libraryView(c *ui.Context) {
 			}
 		})
 	})
+}
+
+// stepFlowReflow detects layout/sort/filter/search changes (while ignoring static window resizes)
+// and computes the current frame's FLIP interpolation progress.
+func (a *app) stepFlowReflow(c *ui.Context, model *flowModel, innerW, scrollY, winH float32) (raw, eased float32, active bool) {
+	sig := fmt.Sprintf("%d|%d|%s|%s|%s|%d", a.photoRev, a.layout, a.set.Sort, a.filter, a.query, a.set.ThumbSize)
+	rf := &a.flowReflow
+	if rf.prevKey == "" {
+		rf.prevKey = sig
+		rf.prevInnerW = int(innerW)
+		return 1, 1, false
+	}
+	if sig == rf.prevKey {
+		if int(innerW) != rf.prevInnerW {
+			// Window resize / breakpoint change: static exemption, never animate.
+			rf.active = false
+			rf.exiting = nil
+			rf.prevInnerW = int(innerW)
+		}
+	} else {
+		rf.prevKey = sig
+		rf.prevInnerW = int(innerW)
+		kb := rf.nextKeyboard
+		rf.nextKeyboard = false
+		if a.hasRendered && !instantMotion(c) && len(rf.prevCards) > 0 {
+			from := make(map[string]ui.Rect, len(rf.prevCards))
+			for k, v := range rf.prevCards {
+				from[k] = v
+			}
+			if rf.active {
+				for k, v := range rf.curCards {
+					from[k] = v
+				}
+			}
+			rf.fromCards = from
+			// Identify previously visible cards no longer in the visible range as exiting ghosts.
+			top, bottom := scrollY-200, scrollY+winH
+			visible := make(map[string]bool, 64)
+			for k := model.firstVisible(top); k < len(model.order); k++ {
+				card := model.cards[model.order[k]]
+				if card.y > bottom {
+					break
+				}
+				if card.y+card.h >= top {
+					visible[card.p.Path] = true
+				}
+			}
+			rf.exiting = rf.exiting[:0]
+			data := a.library()
+			for path, r := range from {
+				if visible[path] || len(rf.exiting) >= 24 {
+					continue
+				}
+				if ph := data.byPath[path]; ph != nil {
+					rf.exiting = append(rf.exiting, reflowGhost{
+						card: flowCard{p: ph, x: r.X, y: r.Y, w: r.W, h: r.H, imageH: r.H},
+						from: r,
+					})
+				}
+			}
+			rf.curCards = make(map[string]ui.Rect, 64)
+			rf.startedAt = c.Now()
+			rf.duration = durReflowMouse
+			if kb {
+				rf.duration = durReflowKey
+			}
+			rf.active = true
+		} else {
+			rf.active = false
+			rf.exiting = nil
+		}
+	}
+
+	if !rf.active {
+		return 1, 1, false
+	}
+	if instantMotion(c) {
+		rf.active = false
+		rf.exiting = nil
+		return 1, 1, false
+	}
+	dur := rf.duration
+	if reducedMotion(c) {
+		dur = durReduceMotion
+	}
+	raw = clamp01f(float32(c.Now().Sub(rf.startedAt)) / float32(dur))
+	if raw >= 1 {
+		rf.active = false
+		rf.exiting = nil
+		return 1, 1, false
+	}
+	c.AnimationFrame()
+	return raw, reflowEase(raw), true
+}
+
+// drawReflowGhosts fades out cards that left the visible viewport during filtering or reflow.
+func (a *app) drawReflowGhosts(c *ui.Context, raw, eased float32) {
+	op := fadeOutEarly(raw)
+	if reducedMotion(c) {
+		op = 1 - raw
+	}
+	if op <= 0.01 {
+		return
+	}
+	p := a.paletteNow()
+	for _, g := range a.flowReflow.exiting {
+		box := ui.Box(c).Absolute().Left(g.from.X).Top(g.from.Y).Size(g.from.W, g.from.H).
+			Radius(4).Clip().Background(p.imageMat).Opacity(op).
+			IgnoreInput(true).AccessHidden(true)
+		if !reducedMotion(c) {
+			s := lerp32(1, 0.92, eased)
+			box = box.TransformOrigin(0.5, 0.5).Scale(s, s)
+		}
+		box.Children(func() {
+			if bmp, ready := a.thumbs.Bitmap(g.card.p.Path, g.card.p.ModUnix, a.thumbPixels(), g.card.p.Edit); ready {
+				ui.Image(c, bmp).Fit(ui.Cover).Fill()
+			}
+		})
+	}
 }
 
 // viewHeader is the heading of the view: where it is, what it holds and what
@@ -406,7 +540,9 @@ func (a *app) viewHeader(c *ui.Context) {
 			ui.Text(c, subtitle).FontSize(12).TextColor(p.textSecondary).SingleLine()
 		})
 		ui.Row(c).Gap(8).Shrink(0).Children(func() {
-			if a.actionButton(c, "新建相册", icons.plus).Clicked() {
+			newAlbumBtn := a.actionButton(c, "新建相册", icons.plus)
+			if newAlbumBtn.Clicked() {
+				a.setModalOrigin(newAlbumBtn, false)
 				a.albumName = ""
 				a.albumDesc = ""
 				a.newAlbumOpen = true
@@ -463,14 +599,23 @@ func (a *app) libraryToolbar(c *ui.Context) {
 		filters := []struct{ id, label string }{
 			{"all", "全部"}, {"favorite", "收藏"}, {"edited", "已编辑"}, {"rated", "四星以上"},
 		}
-		for _, f := range filters {
-			f := f
-			if a.chip(c, f.label, a.filter == f.id).Clicked() {
-				a.filter = f.id
-				a.viewKey = ""
-				a.libScroll.ScrollTo(0, 0, ui.Smooth)
+		filterRow := ui.Row(c).Gap(8).AlignItems(ui.Center).Ref(&a.filterRowRef)
+		filterBox := c.Resolve(a.filterRowRef).LayoutBounds()
+		filterRow.Children(func() {
+			a.filterPill.sync(c, a.filter)
+			pillDrawn := a.filterPill.willDraw()
+			for _, f := range filters {
+				f := f
+				b := a.chipPill(c, f.label, a.filter == f.id, pillDrawn)
+				a.filterPill.record(f.id, b, filterBox)
+				if b.Clicked() {
+					a.filter = f.id
+					a.viewKey = ""
+					a.libScroll.ScrollTo(0, 0, ui.Smooth)
+				}
 			}
-		}
+			a.filterPill.draw(c, p.selected, p.accent, 1, 6)
+		})
 		ui.Box(c).Width(1).Height(20).Background(p.borderSubtle).MarginX(4)
 		ui.Spacer(c).Grow(1)
 
@@ -484,25 +629,81 @@ func (a *app) libraryToolbar(c *ui.Context) {
 			}
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "排列").FontSize(12).TextColor(p.textSecondary)
-				if a.iconButton(c, icons.grid, "网格排列 (⌘1)", a.layout == 0 && a.mode == 0).Clicked() {
-					a.mode, a.layout = 0, 0
-					a.saveLayout()
+				arrangeKey := "grid"
+				if a.mode == 1 {
+					arrangeKey = "timeline"
+				} else if a.layout == 1 {
+					arrangeKey = "masonry"
 				}
-				if a.iconButton(c, icons.masonry, "瀑布流排列 (⌘2)", a.layout == 1 && a.mode == 0).Clicked() {
-					a.mode, a.layout = 0, 1
-					a.saveLayout()
-				}
-				if a.iconButton(c, icons.clock, "时间轴列表 (⌘3)", a.mode == 1).Clicked() {
-					a.mode = 1
-				}
+				arrRow := ui.Row(c).Gap(4).AlignItems(ui.Center).Ref(&a.arrangeRowRef)
+				arrBox := c.Resolve(a.arrangeRowRef).LayoutBounds()
+				arrRow.Children(func() {
+					a.arrangePill.sync(c, arrangeKey)
+					pillDrawn := a.arrangePill.willDraw()
+
+					gridBtn := a.iconButtonPill(c, icons.grid, "网格排列 (⌘1)", arrangeKey == "grid", pillDrawn)
+					a.arrangePill.record("grid", gridBtn, arrBox)
+					if gridBtn.Clicked() {
+						a.mode, a.layout = 0, 0
+						a.saveLayout()
+					}
+					masonryBtn := a.iconButtonPill(c, icons.masonry, "瀑布流排列 (⌘2)", arrangeKey == "masonry", pillDrawn)
+					a.arrangePill.record("masonry", masonryBtn, arrBox)
+					if masonryBtn.Clicked() {
+						a.mode, a.layout = 0, 1
+						a.saveLayout()
+					}
+					timeBtn := a.iconButtonPill(c, icons.clock, "时间轴列表 (⌘3)", arrangeKey == "timeline", pillDrawn)
+					a.arrangePill.record("timeline", timeBtn, arrBox)
+					if timeBtn.Clicked() {
+						a.mode = 1
+					}
+					a.arrangePill.draw(c, p.selected, ui.Transparent, 0, 6)
+				})
 			})
-			if ui.Segmented(c, &a.set.ThumbSize, "小", "中", "大").Tooltip("缩略图尺寸").Changed() {
-				a.saveSettings()
-			}
+			a.thumbSizeSegmented(c)
 		})
-		ui.Textf(c, "%d 张", len(a.photos)).FontSize(12).TextColor(p.textSecondary)
+		ui.Textf(c, "%d 张", len(a.photos)).FontSize(12).TextColor(p.textSecondary).
+			ContentTransition(ui.ContentTransition{Numeric: true})
 	})
 	ui.Box(c).Height(16)
+}
+
+// thumbSizeSegmented renders the small/medium/large segmented control with a sliding capsule.
+func (a *app) thumbSizeSegmented(c *ui.Context) {
+	p := a.paletteNow()
+	labels := []string{"小", "中", "大"}
+	seg := ui.SegmentedBase(c, &a.set.ThumbSize, len(labels))
+	track := seg.Track.Height(controlCompact).Padding(2).Gap(2).Radius(6).
+		Border(1, p.borderSubtle).Background(p.chrome).Tooltip("缩略图尺寸").Ref(&a.thumbSegRef)
+	trackBox := c.Resolve(a.thumbSegRef).LayoutBounds()
+	if track.Changed() {
+		a.saveSettings()
+	}
+	track.Children(func() {
+		activeKey := itoa(a.set.ThumbSize)
+		a.thumbSizePill.sync(c, activeKey)
+		pillDrawn := a.thumbSizePill.willDraw()
+		for i, lbl := range labels {
+			on := a.set.ThumbSize == i
+			item := seg.Segment(i).Height(controlCompact-4).Padding(0, 8).Radius(4).Center()
+			col := p.textSecondary
+			if on {
+				col = p.textPrimary
+				if !pillDrawn {
+					item = item.Background(p.selected)
+				}
+			} else if item.Hovered() {
+				item = item.Background(p.hover)
+				col = p.textPrimary
+			}
+			item.Children(func() {
+				ui.Text(c, lbl).FontSize(12).TextColor(col)
+			})
+			a.thumbSizePill.record(itoa(i), item, trackBox)
+		}
+		a.thumbSizePill.draw(c, p.selected, ui.Transparent, 0, 4)
+	})
 }
 
 // groupHeading is the date over a group of the grid.
@@ -517,7 +718,7 @@ func (a *app) groupHeading(c *ui.Context, hd flowHeader, width float32) {
 
 // photoCard draws one photo of the flow: the picture, its name, the heart
 // that favors it and the mark that shows it is chosen.
-func (a *app) photoCard(c *ui.Context, card flowCard) {
+func (a *app) photoCard(c *ui.Context, card flowCard, reflowActive bool, reflowRaw, reflowEased float32) {
 	p := a.paletteNow()
 	ph := card.p
 	chosen := a.sel.Has(ph.Path)
@@ -525,6 +726,68 @@ func (a *app) photoCard(c *ui.Context, card flowCard) {
 
 	box := ui.Box(c).Key(ph.Path).Absolute().Left(card.x).Top(card.y).
 		Width(card.w).Height(card.h).Clip()
+
+	if reflowActive {
+		from, hadFrom := a.flowReflow.fromCards[ph.Path]
+		if reducedMotion(c) {
+			if !hadFrom {
+				box = box.Opacity(reflowRaw)
+			}
+			a.flowReflow.curCards[ph.Path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
+		} else if hadFrom {
+			dx := from.X - card.x
+			dy := from.Y - card.y
+			sx := from.W / max(card.w, 1)
+			sy := from.H / max(card.h, 1)
+			crossRow := abs32(dy) > card.h*0.5 && abs32(dx) > card.w*1.2
+			var tx, ty float32
+			var curSX, curSY float32 = 1, 1
+			op := float32(1)
+			if crossRow {
+				// Exit horizontally past old row edge, then enter horizontally from new row edge (never diagonal).
+				if reflowRaw < 0.45 {
+					p1 := reflowEase(clamp01f(reflowRaw / 0.45))
+					dir := float32(1)
+					if dy < 0 {
+						dir = -1
+					}
+					tx = dx + dir*card.w*0.45*p1
+					ty = dy
+					curSX, curSY = sx, sy
+					op = fadeOutEarly(reflowRaw / 0.45)
+				} else {
+					p2 := reflowEase(clamp01f((reflowRaw - 0.45) / 0.55))
+					dir := float32(-1)
+					if dy < 0 {
+						dir = 1
+					}
+					tx = dir * card.w * 0.45 * (1 - p2)
+					ty = 0
+					curSX = lerp32(sx, 1, p2)
+					curSY = lerp32(sy, 1, p2)
+					op = p2
+				}
+			} else {
+				tx = dx * (1 - reflowEased)
+				ty = dy * (1 - reflowEased)
+				curSX = lerp32(sx, 1, reflowEased)
+				curSY = lerp32(sy, 1, reflowEased)
+			}
+			box = box.TransformOrigin(0, 0).Translate(tx, ty).Scale(curSX, curSY).Opacity(op)
+			a.flowReflow.curCards[ph.Path] = ui.Rect{
+				X: card.x + tx,
+				Y: card.y + ty,
+				W: card.w * curSX,
+				H: card.h * curSY,
+			}
+		} else {
+			op := fadeInLate(reflowRaw)
+			s := lerp32(0.96, 1, reflowEased)
+			box = box.TransformOrigin(0.5, 0.5).Scale(s, s).Opacity(op)
+			a.flowReflow.curCards[ph.Path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
+		}
+	}
+
 	labelH := float32(0)
 	if a.set.ShowNames {
 		labelH = cardLabelHeight
@@ -555,6 +818,7 @@ func (a *app) photoCard(c *ui.Context, card flowCard) {
 						})
 					}
 				})
+				a.recordPhotoRect(ph.Path, pic)
 				hovered := box.Hovered() || box.FocusWithin()
 				if a.set.ShowNames {
 					ui.Row(c).Height(cardLabelHeight).Shrink(0).Padding(0, 8).Gap(8).
@@ -993,11 +1257,13 @@ func (a *app) timelineView(c *ui.Context) {
 							} else {
 								ui.Spacer(c).Width(96)
 							}
+							var thumb ui.Element
 							if bmp, ready := a.thumbs.Bitmap(ph.Path, ph.ModUnix, 160, ph.Edit); ready {
-								ui.Image(c, bmp).Size(56, 56).Fit(ui.Cover).Radius(4)
+								thumb = ui.Image(c, bmp).Size(56, 56).Fit(ui.Cover).Radius(4)
 							} else {
-								ui.Box(c).Size(56, 56).Radius(4).Background(p.imageMat)
+								thumb = ui.Box(c).Size(56, 56).Radius(4).Background(p.imageMat)
 							}
+							a.recordPhotoRect(ph.Path, thumb)
 							ui.Column(c).Gap(2).Grow(1).Children(func() {
 								ui.Text(c, ph.Name).FontSize(13).SingleLine()
 								sub := ph.Taken().Format("2006-01-02 15:04")

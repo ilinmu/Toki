@@ -30,6 +30,7 @@ func (a *app) updatePill(c *ui.Context) {
 		ui.Text(c, label).FontSize(12).TextColor(p.accent).SingleLine()
 	})
 	if b.Clicked() {
+		a.setModalOrigin(b, false)
 		a.updOpen = true
 	}
 }
@@ -43,7 +44,7 @@ func (a *app) updateDialog(c *ui.Context) {
 	}
 	p := a.paletteNow()
 	ui.Modal(c, &a.updOpen, func() {
-		ui.Column(c).Width(460).Gap(12).Children(func() {
+		a.modalContainer(c, "modal-update", 460, func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "软件更新").FontSize(16).Bold().Grow(1)
 				ui.Textf(c, "当前版本 %s", appVersion()).FontSize(11).TextColor(p.textSecondary)

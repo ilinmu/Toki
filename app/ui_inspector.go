@@ -4,36 +4,76 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// inspector is the column on the right: what is chosen, its properties, its
+type inspectorPreviewMatch struct{}
+
+// inspectorPanel is the column on the right: what is chosen, its properties, its
 // tags, its albums and what can be done with it.
-func (a *app) inspector(c *ui.Context) {
+func (a *app) inspectorPanel(c *ui.Context, bpChanged bool) {
 	p := a.paletteNow()
-	ui.Column(c).Width(inspectorWidth).Shrink(0).Background(p.chrome).Children(func() {
+	col := ui.Column(c).Key("inspector-pane").Width(inspectorWidth).Shrink(0).Background(p.chrome)
+	if bpChanged {
+		col = col.Transition(ui.ElementTransition{Duration: -1})
+	} else if a.hasRendered {
+		dur := durPanelMouse
+		if a.inspectorKeyboard {
+			dur = durPanelKey
+		}
+		col = col.Transition(ui.ElementTransition{
+			Duration:     dur,
+			Ease:         motionEase,
+			Enter:        &ui.Motion{XPercent: 100, Opacity: 0},
+			Exit:         &ui.Motion{XPercent: 100, Opacity: 0},
+			ExitDuration: 180 * time.Millisecond,
+		})
+	}
+	col.Children(func() {
 		ui.Row(c).Height(titlebarHeight).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			a.inspectorHeading(c, "信息")
 			ui.Spacer(c).Grow(1)
 			if a.iconButton(c, icons.x, "隐藏照片信息 (⇧⌘I)", false).Clicked() {
+				a.inspectorKeyboard = false
 				a.inspectorOpen = false
 			}
 		})
 		a.hairline(c, false)
 		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(16).Gap(4).Children(func() {
-				selected := a.selected()
-				switch {
-				case len(selected) > 1:
+			selected := a.selected()
+			stateKey := "insp-overview"
+			var single *Photo
+			switch {
+			case len(selected) > 1:
+				stateKey = "insp-many"
+			case len(selected) == 1:
+				stateKey = "insp-photo"
+				single = selected[0]
+			default:
+				if ph := a.lib.Get(a.current); ph != nil && a.mode == 2 {
+					stateKey = "insp-photo"
+					single = ph
+				}
+			}
+			body := ui.Column(c).Key(stateKey).Padding(16).Gap(4)
+			if a.hasRendered {
+				body = body.Transition(ui.ElementTransition{
+					Duration:     240 * time.Millisecond,
+					Ease:         motionEase,
+					Enter:        &ui.Motion{Y: 6, Opacity: 0},
+					Exit:         &ui.Motion{Opacity: 0},
+					ExitDuration: 100 * time.Millisecond,
+				})
+			}
+			body.Children(func() {
+				switch stateKey {
+				case "insp-many":
 					a.inspectorMany(c, selected)
-				case len(selected) == 1:
-					a.inspectorPhoto(c, selected[0])
+				case "insp-photo":
+					a.inspectorPhoto(c, single)
 				default:
-					if p := a.lib.Get(a.current); p != nil && a.mode == 2 {
-						a.inspectorPhoto(c, p)
-						return
-					}
 					a.inspectorOverview(c)
 				}
 			})
@@ -97,6 +137,12 @@ func (a *app) inspectorPhoto(c *ui.Context, ph *Photo) {
 	// The picture, cropped to 4:3 as the prototype's preview is: the heart's
 	// confetti plays on it.
 	preview := ui.Box(c).FillWidth().AspectRatio(4.0 / 3.0).Radius(4).Clip().Background(p.imageMat).
+		Transition(ui.ElementTransition{
+			Match:        inspectorPreviewMatch{},
+			Duration:     240 * time.Millisecond,
+			Ease:         motionEase,
+			ScaleContent: true,
+		}).
 		Children(func() {
 			// The inspector is small: show any cached thumbnail at once, and
 			// let the 480px version replace it when it is ready.
@@ -167,7 +213,16 @@ func (a *app) inspectorPhoto(c *ui.Context, ph *Photo) {
 		ui.Row(c).Wrap().Gap(4).Children(func() {
 			for i, tag := range ph.Tags {
 				i, tag := i, tag
-				if a.cardChip(c, tag, true).Clicked() {
+				chip := a.cardChip(c.Key("tag:"+tag), tag, true).
+					Transition(ui.ElementTransition{
+						Position:     true,
+						Duration:     200 * time.Millisecond,
+						Ease:         ui.EaseInOut,
+						Enter:        &ui.Motion{Scale: 0.85, Opacity: 0},
+						Exit:         &ui.Motion{Scale: 0.85, Opacity: 0},
+						ExitDuration: 120 * time.Millisecond,
+					})
+				if chip.Clicked() {
 					a.removeTag(ph, i)
 				}
 			}
@@ -238,7 +293,9 @@ func (a *app) inspectorPhoto(c *ui.Context, ph *Photo) {
 				a.openPhoto(ph.Path)
 				a.openEditPanel(ph)
 			}
-			if a.actionButton(c, "导出", icons.download).Clicked() {
+			expBtn := a.actionButton(c, "导出", icons.download)
+			if expBtn.Clicked() {
+				a.setModalOrigin(expBtn, false)
 				a.sel.Clear()
 				a.sel.Add(ph.Path)
 				a.openExport()
@@ -285,6 +342,12 @@ func (a *app) inspectorMany(c *ui.Context, chosen []*Photo) {
 	p := a.paletteNow()
 	first := chosen[0]
 	ui.Box(c).FillWidth().AspectRatio(4.0 / 3.0).Radius(4).Clip().Background(p.imageMat).
+		Transition(ui.ElementTransition{
+			Match:        inspectorPreviewMatch{},
+			Duration:     240 * time.Millisecond,
+			Ease:         motionEase,
+			ScaleContent: true,
+		}).
 		Children(func() {
 			if bmp, ready := a.thumbs.Bitmap(first.Path, first.ModUnix, 480, first.Edit); ready {
 				ui.Image(c, bmp).Fit(ui.Cover).Fill()
@@ -310,10 +373,14 @@ func (a *app) inspectorMany(c *ui.Context, chosen []*Photo) {
 			if a.chip(c, "收藏", false).Clicked() {
 				a.toggleFavoriteCurrent(c)
 			}
-			if a.chip(c, "标签…", false).Clicked() {
+			tagBtn := a.chip(c, "标签…", false)
+			if tagBtn.Clicked() {
+				a.setModalOrigin(tagBtn, false)
 				a.tagOpen = true
 			}
-			if a.chip(c, "加入相册…", false).Clicked() {
+			albumBtn := a.chip(c, "加入相册…", false)
+			if albumBtn.Clicked() {
+				a.setModalOrigin(albumBtn, false)
 				a.albumOpen = true
 			}
 			if strings.HasPrefix(a.nav, "album:") {
@@ -343,7 +410,9 @@ func (a *app) inspectorMany(c *ui.Context, chosen []*Photo) {
 
 	a.inspectorSection(c, "操作", func() {
 		ui.Row(c).Wrap().Gap(6).Children(func() {
-			if a.actionButton(c, "导出", icons.download).Clicked() {
+			expBtn := a.actionButton(c, "导出", icons.download)
+			if expBtn.Clicked() {
+				a.setModalOrigin(expBtn, false)
 				a.openExport()
 			}
 			if a.actionButton(c, "写入元数据", icons.tag).Clicked() {

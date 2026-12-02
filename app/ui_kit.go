@@ -26,16 +26,25 @@ func glyph(c *ui.Context, ic *ui.SVG, size float32, col ui.Color) ui.Element {
 // rests on it, then it takes the hover fill and the stronger text. on keeps it
 // filled, as a toggle that is on does.
 func (a *app) iconButton(c *ui.Context, ic *ui.SVG, tip string, on bool) ui.Element {
+	return a.iconButtonPill(c, ic, tip, on, false)
+}
+
+func (a *app) iconButtonPill(c *ui.Context, ic *ui.SVG, tip string, on, pillCovered bool) ui.Element {
 	p := a.paletteNow()
 	col := p.textSecondary
 	bg := ui.Transparent
 	if on {
-		bg = p.selected
+		if !pillCovered {
+			bg = p.selected
+		}
 		col = p.textPrimary
 	}
 	b := ui.ButtonBase(c).Size(controlCompact, controlCompact).Radius(6).Padding(0).Label(tip).Tooltip(tip)
 	b = b.Background(bg)
-	if b.Hovered() || b.FocusVisible() {
+	if (b.Hovered() || b.FocusVisible()) && !on {
+		b = b.Background(p.hover)
+		col = p.textPrimary
+	} else if (b.Hovered() || b.FocusVisible()) && !pillCovered {
 		b = b.Background(p.hover)
 		col = p.textPrimary
 	}
@@ -104,11 +113,20 @@ func (a *app) quietButton(c *ui.Context, label string, ic *ui.SVG) ui.Element {
 // chip is a filter of the toolbar: transparent until chosen, then outlined
 // with the accent and filled as a selection is.
 func (a *app) chip(c *ui.Context, label string, on bool) ui.Element {
+	return a.chipPill(c, label, on, false)
+}
+
+func (a *app) chipPill(c *ui.Context, label string, on, pillCovered bool) ui.Element {
 	p := a.paletteNow()
 	b := ui.ButtonBase(c).Height(controlCompact).Padding(0, 8).Radius(6).Label(label)
 	border, bg, col := p.borderSubtle, ui.Transparent, p.textSecondary
 	if on {
-		border, bg, col = p.accent, p.selected, p.textPrimary
+		col = p.textPrimary
+		if pillCovered {
+			border, bg = ui.Transparent, ui.Transparent
+		} else {
+			border, bg = p.accent, p.selected
+		}
 	}
 	b = b.Border(1, border).Background(bg)
 	if b.Hovered() && !on {
@@ -118,12 +136,15 @@ func (a *app) chip(c *ui.Context, label string, on bool) ui.Element {
 	return b.Children(func() { ui.Text(c, label).FontSize(13).TextColor(col) })
 }
 
-// navButton is a row of the sidebar: icon, name and count.
-func (a *app) navButton(c *ui.Context, label string, ic *ui.SVG, count int, on bool) ui.Element {
+// navButtonPill is a row of the sidebar: icon, name and count.
+func (a *app) navButtonPill(c *ui.Context, label string, ic *ui.SVG, count int, on, pillCovered bool) ui.Element {
 	p := a.paletteNow()
 	bg, col := ui.Transparent, p.textSecondary
 	if on {
-		bg, col = p.selected, p.textPrimary
+		col = p.textPrimary
+		if !pillCovered {
+			bg = p.selected
+		}
 	}
 	b := ui.ButtonBase(c).Height(controlRegular).Padding(0, 8).Gap(8).Radius(6).Label(label)
 	b = b.Background(bg)
@@ -140,13 +161,16 @@ func (a *app) navButton(c *ui.Context, label string, ic *ui.SVG, count int, on b
 	})
 }
 
-// albumButton is a row of the sidebar's album list: a tint dot, the name and
+// albumButtonPill is a row of the sidebar's album list: a tint dot, the name and
 // how many photos it holds.
-func (a *app) albumButton(c *ui.Context, name string, tint string, count int, on bool) ui.Element {
+func (a *app) albumButtonPill(c *ui.Context, name string, tint string, count int, on, pillCovered bool) ui.Element {
 	p := a.paletteNow()
 	bg, col := ui.Transparent, p.textSecondary
 	if on {
-		bg, col = p.selected, p.textPrimary
+		col = p.textPrimary
+		if !pillCovered {
+			bg = p.selected
+		}
 	}
 	b := ui.ButtonBase(c).Height(controlRegular).Padding(0, 8).Gap(8).Radius(6).Label(name)
 	b = b.Background(bg)

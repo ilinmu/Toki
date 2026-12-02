@@ -24,7 +24,7 @@ func (a *app) newAlbumDialog(c *ui.Context) {
 	}
 	p := a.paletteNow()
 	ui.Modal(c, &a.newAlbumOpen, func() {
-		ui.Column(c).Width(400).Gap(10).Children(func() {
+		a.modalContainer(c, "modal-new-album", 400, func() {
 			ui.Text(c, "新相册").FontSize(16).Bold()
 			ui.Text(c, "为一组照片命名，之后可以把照片放进它").FontSize(12).TextColor(p.textSecondary)
 			ui.Field(c, "相册名称", func() {
@@ -66,7 +66,7 @@ func (a *app) exportDialog(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &a.exportOpen, func() {
-		ui.Column(c).Gap(10).Width(460).Children(func() {
+		a.modalContainer(c, "modal-export", 460, func() {
 			ui.Text(c, "导出照片").FontSize(16).Bold()
 			ui.Textf(c, "%d 张照片，编辑会一起应用，原文件不动", len(a.target())).FontSize(11).TextColor(t.TextMuted)
 
@@ -134,7 +134,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &a.settingsOpen, func() {
-		ui.Column(c).Gap(10).Width(440).Children(func() {
+		a.modalContainer(c, "modal-settings", 440, func() {
 			ui.Text(c, "设置").FontSize(16).Bold()
 
 			ui.Field(c, "照片排序", func() {
@@ -169,9 +169,11 @@ func (a *app) settingsDialog(c *ui.Context) {
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, a.updateSummary()).FontSize(11).TextColor(t.TextMuted).Grow(1).Wrap()
-				if ui.Button(c, "检查更新…").Clicked() {
+				checkBtn := ui.Button(c, "检查更新…")
+				if checkBtn.Clicked() {
 					// The update panel is a modal of its own: the settings
 					// close so the two do not stack.
+					a.setModalOrigin(checkBtn, false)
 					a.settingsOpen = false
 					a.checkForUpdates(true)
 				}
@@ -201,7 +203,7 @@ func (a *app) albumDialog(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &a.albumOpen, func() {
-		ui.Column(c).Gap(10).Width(380).Children(func() {
+		a.modalContainer(c, "modal-album", 380, func() {
 			ui.Text(c, "加入相册").FontSize(16).Bold()
 			ui.Textf(c, "选中 %d 张", len(a.target())).FontSize(11).TextColor(t.TextMuted)
 			for _, al := range a.library().albums {
@@ -243,7 +245,7 @@ func (a *app) tagDialog(c *ui.Context) {
 	}
 	t := c.Theme()
 	ui.Modal(c, &a.tagOpen, func() {
-		ui.Column(c).Gap(10).Width(400).Children(func() {
+		a.modalContainer(c, "modal-tag", 400, func() {
 			ui.Text(c, "添加标签").FontSize(16).Bold()
 			ui.Textf(c, "选中 %d 张", len(a.target())).FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Gap(6).Children(func() {

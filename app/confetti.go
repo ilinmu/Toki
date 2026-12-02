@@ -143,6 +143,10 @@ func (a *app) burstAt(now time.Time, r *rand.Rand, area ui.Rect, ox, oy float32)
 // input, and the pieces are clipped to the area as a last guard: the ones
 // that would cross its edge have already faded.
 func (a *app) confettiLayer(c *ui.Context) {
+	if reducedMotion(c) || instantMotion(c) {
+		a.fetti = nil
+		return
+	}
 	b := a.fetti
 	if b == nil {
 		return
