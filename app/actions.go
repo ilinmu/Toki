@@ -68,6 +68,7 @@ func (a *app) menu() *mygo.Menu {
 			{Label: "全选", Accelerator: "CmdOrCtrl+A", Click: func(*mygo.MenuItem, *mygo.Window) { a.selectAll() }},
 			{Label: "全屏查看", Accelerator: "CmdOrCtrl+Ctrl+F", Click: func(*mygo.MenuItem, *mygo.Window) { a.toggleFullScreen() }},
 			mygo.Separator(),
+			{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkForUpdates(true) }},
 			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.settingsOpen = true }},
 		}},
 		{Role: mygo.RoleWindowMenu},

@@ -19,8 +19,9 @@ app/
 ├── thumbs.go          缩略图：磁盘缓存 + 内存 LRU（GPU 位图）+ 后台工作池
 ├── actions.go         菜单、导入/刷新、星标、移出库、写元数据、全屏、文件监视、Finder 定位
 ├── export.go          导出管线与命名
-├── dialogs.go         导出 / 设置 / 相册 / 标签 四个模态
-├── ui_*.go            标题栏、侧栏、照片墙、检查器、查看器、控件与主题
+├── update.go          更新策略：检查的时机与间隔、阶段、下载与重启（界面在 ui_update.go）
+├── dialogs.go         导出 / 设置 / 相册 / 标签 / 更新 五个模态
+├── ui_*.go            标题栏、侧栏、照片墙、检查器、查看器、更新面板、控件与主题
 ├── *_test.go          单元测试 + 视图测试 + 截图渲染
 ├── mygo.json          应用标识、版本与打包配置
 └── resources/icon.png 图标
@@ -101,6 +102,33 @@ Library{Folders,Photos,Albums,Tags,Prints}   // Prints: 指纹 → 路径，用�
 - 写：构造最小 XMP 包（`dc:title` / `dc:subject` / `xmp:Rating`），若已有
   `http://ns.adobe.com/xap/1.0/` 段则原地替换，否则插在 SOI 之后；重写文件用临时文件 + rename。
   非 JPEG 写 `<同名>.xmp` 边车。
+
+## 更新
+
+应用自己更新，但只接受签名的发布：`mygo.Updater` 按编译进二进制的地址读 `update-<平台>.json`，
+比较版本后下载整包或增量包，用内置的 Ed25519 公钥校验签名，再在原位置替换应用（macOS 在应用退出后替换 `.app`，
+Dock 保持同一个图标）。签名与发布由 `go tool mygo build` 完成，私钥只在 CI secret 里。
+
+`app/update.go` 只保留策略与状态，界面（`ui_update.go`）按阶段绘制：
+
+| 阶段 | 面板 |
+| --- | --- |
+| `updateChecking` | 转圈 + 「正在检查更新…」 |
+| `updateLatest` | 「已是最新版本」与上次检查时间 |
+| `updateFound` | 版本号、更新说明（`CHANGELOG.md` 的对应段落）、立即更新 / 稍后 |
+| `updateDownloading` | 进度条与百分比 |
+| `updateInstalled` | 「重启后运行新版本」+ 立即重启 |
+| `updateFailed` | 原因与重试（下载失败时重下，不重查） |
+| `updateUnavailable` | 开发版或只读安装位置，给出去发布页的按钮 |
+
+- **时机**：偏好 `auto_check_update` 默认关闭；打开后启动时若距上次检查超过 24 小时就查一次，
+  之后用 `time.AfterFunc` 按剩余间隔排下一次。手动检查不看间隔。
+- **线程**：检查与下载在 goroutine 里，结果与进度回到主线程（`a.dispatch`，应用里是 `mygo.RunOnMain`，
+  测试里直接调用），所以面板的所有输入都能在无窗口测试里构造。
+- **提示**：发现新版本时自动打开面板（如果别的对话框正开着，就只留标题栏的提示与状态栏一行）；
+  关掉面板后标题栏的「有新版本 x.y.z」仍在，直到安装或重启。
+
+细节与发布步骤见 [`updates.md`](updates.md)。
 
 ## 测试
 

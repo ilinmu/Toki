@@ -14,6 +14,9 @@ go tool mygo build    # 打包：build/darwin-arm64/{Toki.app, *.dmg}
 go tool mygo vet .    # 检查存储的构建值与协程捕获
 ```
 
+发布包还要把更新私钥交给构建（`MYGO_UPDATER_PRIVATE_KEY`），才会签出更新包与 `update-<平台>.json`，
+见 [`../docs/updates.md`](../docs/updates.md)。
+
 首次启动：点「导入文件夹」，选一个照片文件夹即可（只索引，不移动、不修改原文件）。
 
 用示例照片试：
@@ -37,6 +40,7 @@ TOKI_SEED="$PWD/testdata/demo-photos" go tool mygo dev   # 首次启动即导入
 | `exif.go` / `export.go` | EXIF 读、XMP 写、导出管线 |
 | `ui_*.go` | 标题栏、侧栏、照片墙、检查器、查看器、控件与主题 |
 | `dialogs.go` / `actions.go` | 模态与菜单、文件监视、Finder 定位 |
+| `update.go` / `ui_update.go` | 应用内更新：检查的时机与阶段、下载与重启；面板与标题栏提示 |
 | `confetti.go` | 收藏时的彩纸 |
 
 架构与取舍见 [`../docs/architecture.md`](../docs/architecture.md)、[`../docs/decisions.md`](../docs/decisions.md)。

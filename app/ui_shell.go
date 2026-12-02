@@ -44,6 +44,7 @@ func (a *app) titlebar(c *ui.Context) {
 
 		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
 			a.searchField(c)
+			a.updatePill(c)
 			ic := icons.sun
 			tip := "切换为深色外观 (⇧⌘L)"
 			if p.dark {

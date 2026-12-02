@@ -6,6 +6,11 @@
   "copyright": "Copyright © 2026 linmu",
   "publisher": "linmu",
   "license": "MIT",
+  "updates": {
+    "publicKey": "SCcDPDiGwN7m4QiAmK4EZa/AoNXmny+dsGb+oV/wnA8=",
+    "github": "ilinmu/Toki",
+    "changelog": "../CHANGELOG.md"
+  },
   "out": "build",
   "fileAssociations": [
     {

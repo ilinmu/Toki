@@ -31,6 +31,10 @@ type settings struct {
 	ShowNames      bool   `json:"show_names"`
 	ExportSize     int    `json:"export_size"`
 	ExportQuality  int    `json:"export_quality"`
+
+	// Looking for a newer version, and when it last happened.
+	AutoCheckUpdate bool  `json:"auto_check_update"`
+	UpdateCheckedAt int64 `json:"update_checked_at"` // Unix seconds
 }
 
 // defaultSettings are the preferences a new installation starts with.
@@ -48,6 +52,9 @@ func defaultSettings() settings {
 		ShowNames:      true,
 		ExportSize:     0,
 		ExportQuality:  1,
+		// Automatic update checks are opt-in: the library stays local, and
+		// looking for a version is the app's only network request.
+		AutoCheckUpdate: false,
 	}
 }
 
@@ -189,6 +196,21 @@ type app struct {
 	// A precise (high-resolution) wheel accumulates deltas until one notch.
 	wheelDelta float64
 
+	// Updates: the feed of signed releases, what the last check found and
+	// the phase the panel shows.
+	upd         updateEngine
+	updPhase    updatePhase
+	updAvail    *remoteUpdate
+	updProgress float64
+	updErr      string
+	updOpen     bool // the update panel is open
+	updManual   bool // the check running was asked for by the user
+	updRunning  atomic.Bool
+	updTimer    *time.Timer
+	// dispatch runs work on the main thread: mygo.RunOnMain in the app, and
+	// the function itself in tests, which have no event loop.
+	dispatch func(func())
+
 	// Work in progress.
 	scanning       bool
 	scanMsg        string
@@ -212,6 +234,8 @@ func newAppAt(dataDir string) *app {
 		filter:        "all",
 		inspectorOpen: true,
 		form:          exportForm{},
+		upd:           signedUpdates{},
+		dispatch:      mygo.RunOnMain,
 	}
 	if err := a.lib.Load(); err != nil {
 		log.Printf("library: %v", err)
@@ -658,6 +682,8 @@ func main() {
 			Content:              ui.View(a.view),
 		})
 		winReady.Store(true)
+		// A newer version, when automatic checks are on and one is due.
+		a.startUpdates()
 		// Photos copied into a watched folder show up by themselves.
 		a.watchAll()
 		// Warm the thumbnails of an existing library while the window is up.

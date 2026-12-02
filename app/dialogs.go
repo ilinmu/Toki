@@ -14,6 +14,7 @@ func (a *app) dialogs(c *ui.Context) {
 	a.newAlbumDialog(c)
 	a.albumDialog(c)
 	a.tagDialog(c)
+	a.updateDialog(c)
 }
 
 // newAlbumDialog names a new album and gives it a line of description.
@@ -160,6 +161,21 @@ func (a *app) settingsDialog(c *ui.Context) {
 			if ui.Checkbox(c, &a.set.WriteMetadata, "更改说明或标签时同时写入文件元数据").Changed() {
 				a.saveSettings()
 			}
+			ui.Divider(c)
+			ui.Text(c, "软件更新").FontSize(11).Bold().TextColor(t.TextMuted)
+			if ui.Checkbox(c, &a.set.AutoCheckUpdate, "自动检查更新（每 24 小时）").Changed() {
+				a.saveSettings()
+				a.startUpdates()
+			}
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, a.updateSummary()).FontSize(11).TextColor(t.TextMuted).Grow(1).Wrap()
+				if ui.Button(c, "检查更新…").Clicked() {
+					// The update panel is a modal of its own: the settings
+					// close so the two do not stack.
+					a.settingsOpen = false
+					a.checkForUpdates(true)
+				}
+			})
 			ui.Divider(c)
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Textf(c, "缩略图缓存：%.1f MB", float64(a.thumbs.size())/(1<<20)).FontSize(11).TextColor(t.TextMuted).Grow(1)
