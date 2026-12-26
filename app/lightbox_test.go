@@ -167,6 +167,25 @@ func TestLightboxRenders(t *testing.T) {
 	}
 }
 
+func TestLightboxKeepsClearOfWindowControls(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	path := writePNG(t, dir, "beach.png", 80, 60, 40)
+	a.lib.AddFolder(dir)
+	a.scanFolder(dir, nil)
+	a.rebuild()
+	a.openLightbox(path)
+
+	view := ui.NewTester(a.view, 1180, 760)
+	view.SetTitleBar(ui.TitleBar{Height: 48, Left: 72, Bottom: 32})
+	view.Frame()
+	if rect, ok := view.Find("beach.png"); !ok {
+		t.Fatal("the file name is not shown in the viewer")
+	} else if rect.X < 72 {
+		t.Fatalf("the file info starts at x=%v, under the traffic lights (left=%v)", rect.X, 72)
+	}
+}
+
 func TestLightboxDoubleClickOpensIt(t *testing.T) {
 	a := testApp(t)
 	dir := t.TempDir()

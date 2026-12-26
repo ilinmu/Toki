@@ -343,7 +343,12 @@ func (a *app) viewViewer(c *ui.Context) {
 // viewerTop is the bar over the stage: the way out, what is shown, and what
 // can be done with it without leaving.
 func (a *app) viewerTop(c *ui.Context, p *Photo) {
-	ui.Row(c).Height(titlebarHeight).Padding(0, 16).Gap(12).AlignItems(ui.Center).
+	// The window keeps its traffic lights over the viewer's top bar, so
+	// leave the room they take before the close button and the file info.
+	bar := c.TitleBar()
+	padStart := max(bar.Left+12, float32(16))
+	ui.Row(c).Height(titlebarHeight).PaddingStart(padStart).PaddingEnd(16).
+		Gap(12).AlignItems(ui.Center).
 		Background(viewerChromeC).Children(func() {
 		if a.viewerIconButton(c, icons.x, "关闭 (esc)", false).Clicked() {
 			a.closeLightbox()
