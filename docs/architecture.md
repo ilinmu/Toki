@@ -25,8 +25,8 @@ app/
 ├── dialogs.go         导出 / 设置 / 相册 / 标签 / 更新 五个模态
 ├── ui_*.go            标题栏、侧栏、照片墙、检查器、查看器、更新面板、控件与主题
 ├── *_test.go          单元测试 + 视图测试 + 连续过渡测试（motion_test.go）+ 截图渲染
-├── mygo.json          应用标识、版本与打包配置
-└── resources/icon.png 图标
+├── mygo.json                应用标识、版本、全平台图标与打包配置
+└── resources/icon.{png,ico} 跨平台应用图标（1024px PNG 用于 macOS/Linux/Web，多尺寸 ICO 用于 Windows）
 ```
 
 ## 数据模型
@@ -46,7 +46,7 @@ Library{Folders,Photos,Albums,Tags,Prints}   // Prints: 指纹 → 路径，用�
 - **持久化**：`library.json` 整体序列化，写入用「临时文件 + rename」保证原子性；`settings.json` 独立。
   单用户桌面库（万级照片）足够；换 SQLite 是后续可选升级（见 `decisions.md`）。
 - **并发**：`Library.mu` 保护所有读写；扫描/导出/元数据写入在工作协程，结果通过
-  `mygo.RunOnMain` + `win.Invalidate()` 回到主线程重绘（`winReady` 闸门防止首帧前通知窗口）。
+  `mygo.RunOnMain` 更新响应式 `ui.Signal`（`libRev`、`thumbRev` 等）驱动局部重绘。
 - **派生数据**：`libraryData` 按原子 revision 缓存排序快照与侧栏计数；`flowModel` 按照片/宽度/排列缓存
   布局，并用按 y 排序的索引做二分查找；胶片条与侧栏都只构建可见部分。一帧的复杂度与照片总数无关。
 - **原文件只读**：编辑、星级、标签都只存库里；「移出库」不改磁盘文件。
@@ -70,8 +70,8 @@ Library{Folders,Photos,Albums,Tags,Prints}   // Prints: 指纹 → 路径，用�
 
 ## 渲染、过渡与编辑
 
-- **连续过渡（`motion.go`）**：选中胶囊滑动（`pillTrack`）、卡片 ↔ 查看器 / 单张详情展开退回（`heroTransition`）、可见照片墙 FLIP 重排（`flowReflowState`，窗口 resize 与断点折叠静态豁免）、侧栏与控件锚定弹窗均以 `c.Now()` 驱动并在开启 `Preferences.ReduceMotion` 时自动退化为约 150ms 淡入淡出。
-- **查看器缩放**：滚轮与按钮缩放通过质量-弹簧-阻尼（`spring.go`）追赶目标；拖动会停在当前画面。
+- **连续过渡（`motion.go`）**：选中胶囊滑动（`pillTrack`）、卡片 ↔ 查看器 / 单张详情展开退回（`heroTransition`）、可见照片墙 FLIP 重排（`flowReflowState`，窗口 resize 与断点折叠静态豁免）、侧栏与控件锚定弹窗均由 `ui.FrameLoop` 驱动并在开启 `Preferences.ReduceMotion` 时自动退化为约 150ms 淡入淡出。
+- **查看器尺寸与缩放**：`lightboxFit` 将自适应倍率上限钳制在 `1`，小于可视区域的原图按实际尺寸显示；`effectivePhotoSize` 结合 EXIF 方向与编辑状态计算占位尺寸，滚轮与按钮缩放通过质量-弹簧-阻尼（`spring.go`）追赶目标，拖动会停在当前画面。
 
 `renderEdit(img, st)` 顺序固定：**旋转 90° 步进 → 水平/垂直翻转 → 拉直（双线性，扩边）→ 裁剪（归一化矩形）**。
 编辑面板把改动写在草稿（`app.draft`）上，预览键用草稿，「应用」才落地成一个可撤销步骤。

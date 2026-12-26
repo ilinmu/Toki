@@ -2,6 +2,18 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.1.9] - 2026-12-27
+
+### 新增
+- **全平台专属应用图标**：替换 MyGo 框架默认图标，采用契合「時 · Toki」本地照片库定位的新视觉设计（深墨蓝取景框圆角矩形、6 叶片蓝宝石相机光圈、菱形快门棱镜与暖琥珀光芯），全面覆盖 macOS（1024×1024 `resources/icon.png` 自动生成 `AppIcon.icns` 与 `.VolumeIcon.icns`）、Windows（专用 7 档多尺寸 `resources/icon.ico` 嵌入 `.exe` 与安装程序）、Linux（`256×256` / `512×512` 图标与 `.desktop`）及项目主页 favicon。
+
+### 变更
+- **升级底层框架至 MyGo 1.0**：将 `github.com/egoist/mygo` 从 `v0.11.1` 升级至 **`v1.0.0-beta.16`**，并将整套原生界面与动画循环完整迁移至保留模式（retained-mode）与响应式 Signal 架构（`ui.Signal` / `ui.Memo` / `ui.For` / `ui.Show` / `ui.Watch` / `s.LightDark` / `ui.FrameLoop`）。
+
+### 修复与优化
+- **全屏查看小图保持实际尺寸**：全屏查看器（Lightbox）打开小于可视区域的原图时，以原图实际像素尺寸居中显示，不再强行放大适应窗口；同时结合 EXIF 方向与非破坏性几何编辑计算尺寸，避免大图在高清预览就绪前因缩略图占位而闪烁缩小。
+- **全屏查看器顶栏避让红绿灯**：全屏查看顶栏左侧根据窗口标题栏控制区宽度自动留白，防止关闭按钮与文件信息被 macOS 窗口红绿灯遮挡。
+
 ## [0.1.8] - 2026-12-02
 
 ### 修复与优化

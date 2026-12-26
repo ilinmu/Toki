@@ -11,7 +11,7 @@ Toki 的照片库应用本体：纯 Go + MyGo 原生 UI，无 cgo、无前端运
 go tool mygo dev      # 开发模式，改 .go 自动重启
 go test ./...         # 无窗口测试（库、编辑、导出、视图、键盘）
 go tool mygo build    # 打包：build/darwin-arm64/{Toki.app, *.dmg}
-go tool mygo vet .    # 检查存储的构建值与协程捕获
+go tool mygo vet .    # 检查信号读取、响应式卫生与协程捕获
 ```
 
 发布包还要把更新私钥交给构建（`MYGO_UPDATER_PRIVATE_KEY`），才会签出更新包与 `update-<平台>.json`，
@@ -42,6 +42,8 @@ TOKI_SEED="$PWD/testdata/demo-photos" go tool mygo dev   # 首次启动即导入
 | `dialogs.go` / `actions.go` | 模态与菜单、文件监视、Finder 定位 |
 | `update.go` / `ui_update.go` | 应用内更新：检查的时机与阶段、下载与重启；面板与标题栏提示 |
 | `confetti.go` | 收藏时的彩纸 |
+| `motion.go` / `spring.go` | 连续性过渡动画（共享胶囊、卡片展开、FLIP 重排）与弹簧插值 |
+| `resources/icon.{png,ico}` | 全平台应用图标（macOS/Linux/Web 1024px PNG，Windows 多尺寸 ICO） |
 
 架构与取舍见 [`../docs/architecture.md`](../docs/architecture.md)、[`../docs/decisions.md`](../docs/decisions.md)。
 

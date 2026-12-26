@@ -8,14 +8,14 @@ A local-first photo library, built as a native desktop app in pure Go.
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Homepage](https://img.shields.io/badge/homepage-ilinmu.github.io%2FToki-5b9bff)](https://ilinmu.github.io/Toki/)
 
-当前版本：**v0.1.8** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.8) · [项目主页](https://ilinmu.github.io/Toki/)
+当前版本：**v0.1.9** · [下载](https://github.com/ilinmu/Toki/releases/tag/v0.1.9) · [项目主页](https://ilinmu.github.io/Toki/)
 
 ![网格视图（浅色）](docs/screenshots/grid-light.png)
 
 ## 特性
 
 - **照片墙**：网格按日期分组、瀑布流按最矮列；布局、侧栏计数按变更缓存，滚动时只构建可见卡片 / 胶片条，缩略图采用 Retina 清晰度（360 / 480 / 640px `CatmullRom` 重采样）并在后台加载，万级照片也能立刻打开。
-- **查看器**：深色舞台、胶片条、滚轮（含高分辨率鼠标）以光标为中心缩放（10%–800%）、拖动平移、幻灯片。
+- **查看器**：深色舞台、胶片条、滚轮（含高分辨率鼠标）以光标为中心缩放（10%–800%）、拖动平移、幻灯片；小于可视区域的原图以实际尺寸居中显示，不强行放大拉伸。
 - **Finder 双击打开**：已注册 JPEG / PNG / GIF / BMP / WebP / TIFF 的扩展名与系统类型（UTI），把图片的「打开方式」设为 Toki 并「始终以此方式打开」后，同格式的照片都从这里打开。库外的照片以它所在的文件夹作为临时片夹：胶片条与左右键切换的是这个文件夹里的图片，不写入图库；只有收藏它，这一张才加入资料库。
 - **整理**：星标、收藏、标签（右键可删除）、相册、按文件夹与年份浏览、组合搜索（文本 × 星级 × 来源 × 排序 × 筛选）。
 - **移除文件夹**：右键文件夹即可从资料库移除；会先确认「不会删除本地文件」（可勾「以后不再提醒」关掉，也能在设置里打开），之后可以重新导入。已收藏的照片会留在资料库里，不会跟着文件夹消失。
@@ -83,7 +83,7 @@ MYGO_UPDATER_PRIVATE_KEY="$(cat ~/Library/Application\ Support/mygo/update-keys/
 | 层 | 选择 | 说明 |
 | --- | --- | --- |
 | 语言 | Go 1.27+ | 单二进制，`CGO_ENABLED=0`，没有 Electron / Node / 前端运行时 |
-| UI 与窗口 | [MyGo 0.11](https://github.com/egoist/mygo) | 原生控件、自绘标题栏、菜单、文件监视与打包（`.app` / `.dmg` / `.deb` / `.exe`），纯 Go 无 cgo |
+| UI 与窗口 | [MyGo 1.0](https://github.com/egoist/mygo) | 保留模式响应式原生控件（Signal / Memo / FrameLoop）、自绘标题栏、菜单、文件监视与全平台打包（`.app` / `.dmg` / `.deb` / `.exe`），纯 Go 无 cgo |
 | 图像 | `image/jpeg` / `image/png` / `image/gif`，`golang.org/x/image/{bmp,webp,tiff}` | 解码、方向校正、面积平均缩放、编辑渲染；动画 GIF 按帧合成与播放 |
 | 数据 | JSON + 原子 rename | `library.json`、`settings.json`，无数据库；缩略图为磁盘 JPEG + 内存 LRU |
 | 元数据 | 自写 EXIF / XMP | 解析 JPEG APP1，写 XMP（JPEG 内嵌，其它格式 `.xmp` 边车） |
