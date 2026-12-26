@@ -60,8 +60,8 @@ func TestMotionItem1PillCapsules(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if !a.sidebarPill.animating || a.nav != "stars" {
-		t.Fatalf("mid-flight interruption failed: animating=%v nav=%q", a.sidebarPill.animating, a.nav)
+	if !a.sidebarPill.animating || a.nav.Peek() != "stars" {
+		t.Fatalf("mid-flight interruption failed: animating=%v nav=%q", a.sidebarPill.animating, a.nav.Peek())
 	}
 	view.Advance(durPillMouse + 40*time.Millisecond)
 	view.Frame()
@@ -143,11 +143,10 @@ func TestMotionItem2CardToLightbox(t *testing.T) {
 	if !ok {
 		t.Fatal("missing first card")
 	}
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	view.ClickCount(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2}, 2)
 	view.Frame()
-	if !a.lightbox || !a.lightHero.active || a.lightHero.closing {
-		t.Fatalf("expected opening hero transition: lightbox=%v active=%v closing=%v", a.lightbox, a.lightHero.active, a.lightHero.closing)
+	if !a.lightbox.Peek() || !a.lightHero.active || a.lightHero.closing {
+		t.Fatalf("expected opening hero transition: lightbox=%v active=%v closing=%v", a.lightbox.Peek(), a.lightHero.active, a.lightHero.closing)
 	}
 
 	// Interrupt mid-open with Esc (keyboard close duration).
@@ -155,8 +154,8 @@ func TestMotionItem2CardToLightbox(t *testing.T) {
 	view.Frame()
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if a.lightbox || !a.lightHero.active || !a.lightHero.closing || a.lightHero.duration != durExpandKey {
-		t.Fatalf("expected closing hero after Esc: lightbox=%v active=%v closing=%v dur=%v", a.lightbox, a.lightHero.active, a.lightHero.closing, a.lightHero.duration)
+	if a.lightbox.Peek() || !a.lightHero.active || !a.lightHero.closing || a.lightHero.duration != durExpandKey {
+		t.Fatalf("expected closing hero after Esc: lightbox=%v active=%v closing=%v dur=%v", a.lightbox.Peek(), a.lightHero.active, a.lightHero.closing, a.lightHero.duration)
 	}
 	view.Advance(durExpandKey + 30*time.Millisecond)
 	view.Frame()
@@ -178,6 +177,7 @@ func TestMotionItem2CardToLightbox(t *testing.T) {
 		t.Fatal("ReduceMotion lightbox open did not settle in 150ms")
 	}
 	// Delete card rect to simulate offscreen card on close.
+	delete(a.photoEls, paths[5])
 	delete(a.photoRects, paths[5])
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
@@ -209,8 +209,8 @@ func TestMotionItem3ViewerSteppingAndZoom(t *testing.T) {
 	view.Frame()
 	view.Key(0, ui.KeyRight)
 	view.Frame()
-	if a.current != paths[2] || !a.viewerStep.active {
-		t.Fatalf("rapid step failed: current=%q active=%v", a.current, a.viewerStep.active)
+	if a.current.Peek() != paths[2] || !a.viewerStep.active {
+		t.Fatalf("rapid step failed: current=%q active=%v", a.current.Peek(), a.viewerStep.active)
 	}
 	view.Advance(durViewerStepKey + 150*time.Millisecond)
 	view.Frame()
@@ -219,7 +219,7 @@ func TestMotionItem3ViewerSteppingAndZoom(t *testing.T) {
 	}
 
 	// Zoom in with wheel, then reset smoothly with Key0.
-	view.Wheel(590, 380, 0, -1)
+	view.Wheel(ui.Point{X: 590, Y: 380}, 0, -1, false, 0)
 	view.Frame()
 	if a.lightZoom <= 1 {
 		t.Fatalf("wheel did not zoom in: %v", a.lightZoom)
@@ -235,7 +235,7 @@ func TestMotionItem3ViewerSteppingAndZoom(t *testing.T) {
 	view.Frame()
 
 	// Under ReduceMotion, Key0 snaps immediately.
-	view.Wheel(590, 380, 0, -1)
+	view.Wheel(ui.Point{X: 590, Y: 380}, 0, -1, false, 0)
 	view.Frame()
 	view.SetPreferences(ui.Preferences{ReduceMotion: true})
 	view.Key(0, ui.Key0)
@@ -250,12 +250,12 @@ func TestMotionItem4ReflowAndResizeExemption(t *testing.T) {
 	a, view, _ := motionTestApp(t, 8)
 
 	// Static window resize must NOT trigger layout reflow animation.
-	view.SetSize(960, 760)
+	view.Resize(960, 760)
 	view.Frame()
 	if a.flowReflow.active {
 		t.Fatal("window resize triggered reflow animation (violates static exemption)")
 	}
-	view.SetSize(1180, 760)
+	view.Resize(1180, 760)
 	view.Frame()
 	if a.flowReflow.active {
 		t.Fatal("window resize back triggered reflow animation")
@@ -279,8 +279,7 @@ func TestMotionItem4ReflowAndResizeExemption(t *testing.T) {
 	}
 
 	// Live query filtering produces exiting ghosts and settles.
-	a.query = "pic-00"
-	a.viewKey = ""
+	a.query.Set("pic-00")
 	view.Frame()
 	if !a.flowReflow.active || len(a.flowReflow.exiting) == 0 {
 		t.Fatalf("query filter did not track exiting cards: active=%v exiting=%d", a.flowReflow.active, len(a.flowReflow.exiting))
@@ -298,7 +297,7 @@ func TestMotionItem5CommandPalette(t *testing.T) {
 
 	view.Key(ui.Cmd|ui.Shift, ui.KeyK)
 	view.Frame()
-	if !a.commandOpen {
+	if !a.commandOpen.Peek() {
 		t.Fatal("⌘⇧K did not open command palette")
 	}
 	view.Advance(durPanelKey + 40*time.Millisecond)
@@ -306,20 +305,20 @@ func TestMotionItem5CommandPalette(t *testing.T) {
 
 	view.Key(0, ui.KeyDown)
 	view.Frame()
-	if a.commandSel != 1 || !a.commandPill.animating {
-		t.Fatalf("KeyDown did not advance commandPill: sel=%d animating=%v", a.commandSel, a.commandPill.animating)
+	if a.commandSel.Peek() != 1 || !a.commandPill.animating {
+		t.Fatalf("KeyDown did not advance commandPill: sel=%d animating=%v", a.commandSel.Peek(), a.commandPill.animating)
 	}
 	view.Advance(durPillKey + 30*time.Millisecond)
 	view.Frame()
 
 	view.Type("pic-03")
 	view.Frame()
-	if a.commandSel != 0 {
-		t.Fatalf("typing query did not reset commandSel: %d", a.commandSel)
+	if a.commandSel.Peek() != 0 {
+		t.Fatalf("typing query did not reset commandSel: %d", a.commandSel.Peek())
 	}
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if a.commandOpen {
+	if a.commandOpen.Peek() {
 		t.Fatal("Escape did not close command palette")
 	}
 }
@@ -330,8 +329,8 @@ func TestMotionItem6CardToOneUp(t *testing.T) {
 
 	a.openPhotoFrom(paths[0], false)
 	view.Frame()
-	if a.mode != 2 || !a.oneUpHero.active || a.oneUpHero.closing {
-		t.Fatalf("oneUp did not start opening hero: mode=%d hero=%+v", a.mode, a.oneUpHero)
+	if a.mode.Peek() != 2 || !a.oneUpHero.active || a.oneUpHero.closing {
+		t.Fatalf("oneUp did not start opening hero: mode=%d hero=%+v", a.mode.Peek(), a.oneUpHero)
 	}
 	view.Advance(durExpandMouse + 40*time.Millisecond)
 	view.Frame()
@@ -342,8 +341,8 @@ func TestMotionItem6CardToOneUp(t *testing.T) {
 	// Return via Esc.
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if a.mode != 0 || !a.oneUpHero.active || !a.oneUpHero.closing {
-		t.Fatalf("Esc did not trigger oneUp close hero: mode=%d hero=%+v", a.mode, a.oneUpHero)
+	if a.mode.Peek() != 0 || !a.oneUpHero.active || !a.oneUpHero.closing {
+		t.Fatalf("Esc did not trigger oneUp close hero: mode=%d hero=%+v", a.mode.Peek(), a.oneUpHero)
 	}
 	view.Advance(durExpandKey + 40*time.Millisecond)
 	view.Frame()
@@ -359,29 +358,29 @@ func TestMotionItem7InspectorAndEditPanel(t *testing.T) {
 	// Toggle inspector via ⇧⌘I.
 	view.Key(ui.Cmd|ui.Shift, ui.KeyI)
 	view.Frame()
-	if a.inspectorOpen {
+	if a.inspectorOpen.Peek() {
 		t.Fatal("⇧⌘I did not hide inspector")
 	}
 	view.Advance(durPanelKey + 40*time.Millisecond)
 	view.Frame()
 	view.Key(ui.Cmd|ui.Shift, ui.KeyI)
 	view.Frame()
-	if !a.inspectorOpen {
+	if !a.inspectorOpen.Peek() {
 		t.Fatal("⇧⌘I did not reopen inspector")
 	}
 	view.Advance(durPanelKey + 40*time.Millisecond)
 	view.Frame()
 
 	// Crossing 1000px breakpoint hides inspector statically with zero frame-pending animation.
-	view.SetSize(960, 760)
+	view.Resize(960, 760)
 	view.Frame()
 	if view.HasText("选择一张照片") {
 		t.Fatal("narrow window still showed inspector")
 	}
-	if view.FramePending() {
+	if view.FrameRequested() {
 		t.Fatal("breakpoint resize triggered pending animation frames")
 	}
-	view.SetSize(1180, 760)
+	view.Resize(1180, 760)
 	view.Frame()
 	if !view.HasText("选择一张照片") {
 		t.Fatal("wide window did not restore inspector")
@@ -395,7 +394,7 @@ func TestMotionItem7InspectorAndEditPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if !a.editOpen {
+	if !a.editOpen.Peek() {
 		t.Fatal("clicking edit button did not open edit panel")
 	}
 	view.Advance(durPanelMouse + 40*time.Millisecond)
@@ -443,22 +442,22 @@ func TestMotionItem9ControlAnchoredModals(t *testing.T) {
 	a, view, _ := motionTestApp(t, 2)
 
 	// Seed an available update so updatePill appears in titlebar.
-	a.updPhase = updateFound
 	a.updAvail = &remoteUpdate{Version: "9.9.9", Notes: "## 更新\n- 优化过渡"}
+	a.updPhase.Set(updateFound)
 	view.Frame()
 
 	if err := view.Click("有新版本 9.9.9"); err != nil {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if !a.updOpen || a.modalOrigin.W <= 0 {
-		t.Fatalf("update pill did not capture modalOrigin: open=%v origin=%+v", a.updOpen, a.modalOrigin)
+	if !a.updOpen.Peek() || a.modalOrigin.W <= 0 {
+		t.Fatalf("update pill did not capture modalOrigin: open=%v origin=%+v", a.updOpen.Peek(), a.modalOrigin)
 	}
 	view.Advance(durPanelMouse + 40*time.Millisecond)
 	view.Frame()
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if a.updOpen {
+	if a.updOpen.Peek() {
 		t.Fatal("Esc did not close update modal")
 	}
 
@@ -467,8 +466,8 @@ func TestMotionItem9ControlAnchoredModals(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if !a.settingsOpen || a.modalOrigin.W <= 0 {
-		t.Fatalf("settings button did not capture modalOrigin: open=%v origin=%+v", a.settingsOpen, a.modalOrigin)
+	if !a.settingsOpen.Peek() || a.modalOrigin.W <= 0 {
+		t.Fatalf("settings button did not capture modalOrigin: open=%v origin=%+v", a.settingsOpen.Peek(), a.modalOrigin)
 	}
 	view.Advance(durPanelMouse + 40*time.Millisecond)
 	view.Frame()
@@ -476,7 +475,7 @@ func TestMotionItem9ControlAnchoredModals(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if a.settingsOpen {
+	if a.settingsOpen.Peek() {
 		t.Fatal("完成 did not close settings modal")
 	}
 }
@@ -494,8 +493,8 @@ func TestMotionItem10EditTabsAndAccessibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if a.editTab != 2 || a.editTabDir != 1 || !a.editTabPill.animating {
-		t.Fatalf("edit tab switch failed: tab=%d dir=%d pillAnim=%v", a.editTab, a.editTabDir, a.editTabPill.animating)
+	if a.editTab.Peek() != 2 || a.editTabDir != 1 || !a.editTabPill.animating {
+		t.Fatalf("edit tab switch failed: tab=%d dir=%d pillAnim=%v", a.editTab.Peek(), a.editTabDir, a.editTabPill.animating)
 	}
 	if !view.HasText("曝光") {
 		t.Fatal("color controls did not appear")
@@ -506,8 +505,8 @@ func TestMotionItem10EditTabsAndAccessibility(t *testing.T) {
 	// Keyboard left arrow moves back to 旋转翻转.
 	view.Key(0, ui.KeyLeft)
 	view.Frame()
-	if a.editTab != 1 || a.editTabDir != -1 {
-		t.Fatalf("keyboard left arrow on edit tabs failed: tab=%d dir=%d", a.editTab, a.editTabDir)
+	if a.editTab.Peek() != 1 || a.editTabDir != -1 {
+		t.Fatalf("keyboard left arrow on edit tabs failed: tab=%d dir=%d", a.editTab.Peek(), a.editTabDir)
 	}
 	if !view.HasText("左转 90°") {
 		t.Fatal("rotate controls did not appear")
@@ -536,7 +535,7 @@ func TestMotionSection5EdgeCases(t *testing.T) {
 	emptyView.Frame()
 	emptyView.Key(0, ui.KeyEscape)
 	emptyView.Frame()
-	emptyView.SetSize(900, 700)
+	emptyView.Resize(900, 700)
 	emptyView.Frame()
 
 	// 2. Long & short text, missing thumbnails (no prebuilt cache), first/last wrap-around, scrolled list, light/dark.
@@ -583,15 +582,15 @@ func TestMotionSection5EdgeCases(t *testing.T) {
 	view.Key(0, ui.KeyLeft)
 	view.Advance(durViewerStepKey + 40*time.Millisecond)
 	view.Frame()
-	if a.current != longPath {
-		t.Fatalf("wrapping left from first item gave %q, want %q", a.current, longPath)
+	if a.current.Peek() != longPath {
+		t.Fatalf("wrapping left from first item gave %q, want %q", a.current.Peek(), longPath)
 	}
 	view.Key(0, ui.KeyEscape)
 	view.Advance(durExpandKey + 40*time.Millisecond)
 	view.Frame()
 
 	// Scrolled list + light mode + ReduceMotion.
-	a.libScroll.Y = 300
+	a.libScroll.ScrollTo(0, 300)
 	a.toggleTheme()
 	view.SetDark(false)
 	view.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -602,8 +601,8 @@ func TestMotionSection5EdgeCases(t *testing.T) {
 	view.Key(0, ui.KeyEscape)
 	view.Advance(durReduceMotion + 20*time.Millisecond)
 	view.Frame()
-	if a.lightHero.active || a.lightbox {
-		t.Fatalf("scrolled light/ReduceMotion close did not settle: active=%v lightbox=%v", a.lightHero.active, a.lightbox)
+	if a.lightHero.active || a.lightbox.Peek() {
+		t.Fatalf("scrolled light/ReduceMotion close did not settle: active=%v lightbox=%v", a.lightHero.active, a.lightbox.Peek())
 	}
 }
 
@@ -623,7 +622,7 @@ func TestFixesSharpThumbsInlineUpdateAndSync(t *testing.T) {
 	}
 
 	a, view, paths := motionTestApp(t, 3)
-	a.set.ThumbSize = 0
+	a.setThumbSize(0)
 	if got := a.thumbPixels(); got != 360 {
 		t.Fatalf("small thumbPixels() = %d, want 360", got)
 	}
@@ -644,8 +643,8 @@ func TestFixesSharpThumbsInlineUpdateAndSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if !a.settingsOpen || a.updOpen {
-		t.Fatalf("inline update check opened separate modal: settingsOpen=%v updOpen=%v", a.settingsOpen, a.updOpen)
+	if !a.settingsOpen.Peek() || a.updOpen.Peek() {
+		t.Fatalf("inline update check opened separate modal: settingsOpen=%v updOpen=%v", a.settingsOpen.Peek(), a.updOpen.Peek())
 	}
 	if !view.HasText("发现新版本 0.9.9") {
 		t.Fatalf("inline update result not shown inside settings: %q", view.Texts())
@@ -669,7 +668,80 @@ func TestFixesSharpThumbsInlineUpdateAndSync(t *testing.T) {
 		t.Fatalf("deleted photo still in library: len(photos)=%d", len(a.photos))
 	}
 	// Titlebar sync button exists and is clickable.
-	if _, ok := view.Access("同步本地文件夹 (⌘R)"); !ok {
+	if _, ok := view.AccessNamed("同步本地文件夹 (⌘R)"); !ok {
 		t.Fatalf("titlebar sync button missing: %q", view.Texts())
 	}
+}
+
+// TestMyGo10ReactiveHygiene verifies that mounting and interacting with all major
+// views produces zero untracked signal reads, zero static effects, and zero owned writes.
+func TestMyGo10ReactiveHygiene(t *testing.T) {
+	a, view, paths := motionTestApp(t, 4)
+
+	check := func(stage string) {
+		t.Helper()
+		if u := view.Untracked(); len(u) > 0 {
+			t.Fatalf("%s: untracked signal reads: %v", stage, u)
+		}
+		if se := view.StaticEffects(); len(se) > 0 {
+			t.Fatalf("%s: static effects: %v", stage, se)
+		}
+		if ow := view.OwnedWrites(); len(ow) > 0 {
+			t.Fatalf("%s: owned writes: %v", stage, ow)
+		}
+	}
+
+	check("initial grid")
+
+	// Switch to masonry and select a photo.
+	view.Key(ui.Cmd, ui.Key2)
+	view.Advance(durReflowKey + 50*time.Millisecond)
+	view.Frame()
+	a.choosePhoto(paths[0], false)
+	view.Frame()
+	check("masonry + single selection")
+
+	// Open settings modal and close.
+	a.settingsOpen.Set(true)
+	view.Frame()
+	check("settings modal")
+	a.settingsOpen.Set(false)
+	view.Frame()
+
+	// Open command palette and close.
+	view.Key(ui.Cmd|ui.Shift, ui.KeyK)
+	view.Frame()
+	check("command palette")
+	view.Key(0, ui.KeyEscape)
+	view.Frame()
+
+	// Open one-up + edit panel, switch tabs, close.
+	a.openPhotoFrom(paths[0], false)
+	a.openEditPanel(a.lib.Get(paths[0]))
+	view.Advance(durExpandMouse + 50*time.Millisecond)
+	view.Frame()
+	if err := view.Click("色彩"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	check("one-up + edit panel")
+	a.closeOneUp(true)
+	view.Advance(durExpandKey + 50*time.Millisecond)
+	view.Frame()
+
+	// Open lightbox, step, zoom, close.
+	a.openViewer(paths[0])
+	view.Advance(durExpandMouse + 50*time.Millisecond)
+	view.Frame()
+	view.Key(0, ui.KeyRight)
+	view.Advance(durViewerStepKey + 50*time.Millisecond)
+	view.Frame()
+	view.Wheel(ui.Point{X: 590, Y: 380}, 0, -1, false, 0)
+	view.Advance(200 * time.Millisecond)
+	view.Frame()
+	check("lightbox")
+	view.Key(0, ui.KeyEscape)
+	view.Advance(durExpandKey + 50*time.Millisecond)
+	view.Frame()
+	check("back to grid")
 }

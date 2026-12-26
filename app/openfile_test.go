@@ -17,11 +17,11 @@ func TestAPhotoFromFinderOpensInTheViewer(t *testing.T) {
 	path := writePNG(t, t.TempDir(), "from-finder.png", 60, 40, 90)
 
 	a.showOpenedFile(path)
-	if !a.lightbox {
+	if !a.lightbox.Peek() {
 		t.Fatal("opening an image did not show the viewer")
 	}
-	if a.current != path {
-		t.Fatalf("the viewer shows %q, want %q", a.current, path)
+	if a.current.Peek() != path {
+		t.Fatalf("the viewer shows %q, want %q", a.current.Peek(), path)
 	}
 	if a.external == nil || a.external.Path != path {
 		t.Fatal("the opened file is not the one-off photo")
@@ -40,7 +40,7 @@ func TestAPhotoFromFinderOpensInTheViewer(t *testing.T) {
 	}
 
 	a.closeLightbox()
-	if a.external != nil || a.current != "" {
+	if a.external != nil || a.current.Peek() != "" {
 		t.Fatal("closing the viewer left the one-off photo behind")
 	}
 }
@@ -56,7 +56,7 @@ func TestAPhotoAlreadyInTheLibraryOpensWithoutAOneOff(t *testing.T) {
 	a.rebuild()
 
 	a.showOpenedFile(path)
-	if !a.lightbox || a.current != path {
+	if !a.lightbox.Peek() || a.current.Peek() != path {
 		t.Fatal("the file in the library did not open")
 	}
 	if a.external != nil {
@@ -98,15 +98,15 @@ func TestTheFolderOfAFileOpenedFromFinderIsTheFilmstrip(t *testing.T) {
 
 	// The arrow keys walk the folder, and the photo they reach is read too.
 	a.step(1)
-	if filepath.Base(a.current) != "b.png" {
-		t.Fatalf("stepping once shows %q, want b.png", a.current)
+	if filepath.Base(a.current.Peek()) != "b.png" {
+		t.Fatalf("stepping once shows %q, want b.png", a.current.Peek())
 	}
 	if p := a.shownPhoto(); p == nil || p.Width != 60 || p.Height != 40 {
 		t.Fatalf("the photo stepped to was not read: %+v", p)
 	}
 	a.step(-2)
-	if filepath.Base(a.current) != "c.png" {
-		t.Fatalf("stepping back past the start shows %q, want c.png", a.current)
+	if filepath.Base(a.current.Peek()) != "c.png" {
+		t.Fatalf("stepping back past the start shows %q, want c.png", a.current.Peek())
 	}
 	if len(a.lib.Photos) != 0 {
 		t.Fatalf("browsing a folder added %d photos to the library", len(a.lib.Photos))

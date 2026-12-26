@@ -136,29 +136,13 @@ func (a *app) scanFolder(root string, progress func(done int)) scanStats {
 	return st
 }
 
-// forgetPaths removes missing or forgotten photos from the library, clears any
-// active selection on them, and leaves single-photo views if one was shown.
+// forgetPaths removes missing or forgotten photos from the library. Selection
+// and single-photo UI state are pruned on the main thread during rebuild().
 func (a *app) forgetPaths(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
-	gone := make(map[string]bool, len(paths))
-	for _, p := range paths {
-		gone[p] = true
-		a.sel.Remove(p)
-	}
 	a.lib.Forget(paths)
-	if gone[a.current] {
-		a.current = ""
-		if a.lightbox {
-			a.lightbox = false
-		}
-		if a.mode == 2 {
-			a.mode = 0
-			a.editOpen = false
-			a.draftFor = ""
-		}
-	}
 	a.viewKey = ""
 }
 

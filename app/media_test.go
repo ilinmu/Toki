@@ -187,13 +187,13 @@ func TestFavoritingBurstsConfetti(t *testing.T) {
 	if !ok {
 		t.Fatalf("no card for the second photo: %q", view.Texts())
 	}
-	view.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	view.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	view.Frame()
-	heart, ok := view.Access("收藏这张照片")
+	heart, ok := view.AccessNamed("收藏这张照片")
 	if !ok {
 		t.Fatalf("the heart does not show on the card under the pointer: %q", view.Texts())
 	}
-	view.ClickAt(heart.Bounds.X+heart.Bounds.W/2, heart.Bounds.Y+heart.Bounds.H/2)
+	view.ClickAt(ui.Point{X: heart.Bounds.X + heart.Bounds.W/2, Y: heart.Bounds.Y + heart.Bounds.H/2})
 	view.Frame()
 
 	if p := a.lib.Get(second); p == nil || !p.Favorite {
@@ -221,7 +221,7 @@ func TestFavoritingBurstsConfetti(t *testing.T) {
 	}
 
 	// Unfavoriting does not celebrate, and the pieces fall away in time.
-	view.ClickAt(heart.Bounds.X+heart.Bounds.W/2, heart.Bounds.Y+heart.Bounds.H/2)
+	view.ClickAt(ui.Point{X: heart.Bounds.X + heart.Bounds.W/2, Y: heart.Bounds.Y + heart.Bounds.H/2})
 	view.Frame()
 	view.Advance(2 * time.Second)
 	view.Frame()
@@ -310,11 +310,11 @@ func TestTheViewerConfettiIsASmallField(t *testing.T) {
 	a.openLightbox(first)
 	full := ui.NewTester(a.view, 1180, 760)
 	full.Frame()
-	heart, ok := full.Access("收藏 (F)")
+	heart, ok := full.AccessNamed("收藏 (F)")
 	if !ok {
 		t.Fatalf("the viewer has no heart: %q", full.Texts())
 	}
-	full.ClickAt(heart.Bounds.X+heart.Bounds.W/2, heart.Bounds.Y+heart.Bounds.H/2)
+	full.ClickAt(ui.Point{X: heart.Bounds.X + heart.Bounds.W/2, Y: heart.Bounds.Y + heart.Bounds.H/2})
 	full.Frame()
 
 	if a.fetti == nil {

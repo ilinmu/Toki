@@ -43,6 +43,7 @@ func previewApp(data, theme string) *app {
 	a := newAppAt(data)
 	if theme != "" {
 		a.set.Theme = theme
+		a.themeChoice.Set(theme)
 	}
 	a.rebuild()
 	return a
@@ -85,7 +86,7 @@ func TestPreview(t *testing.T) {
 	}
 
 	// The grid, with the demo library the app scans.
-	a.mode = 0
+	a.mode.Set(0)
 	grid := ui.NewTester(a.view, 1180, 760)
 	grid.Frame()
 	save("ui-grid.png", grid)
@@ -99,9 +100,9 @@ func TestPreview(t *testing.T) {
 	save("ui-grid-narrow.png", narrow)
 
 	// The one-photo view with the properties panel.
-	a.mode = 2
-	a.current = a.photos[0].Path
-	a.editOpen = false
+	a.mode.Set(2)
+	a.current.Set(a.photos[0].Path)
+	a.editOpen.Set(false)
 	one := ui.NewTester(a.view, 1180, 760)
 	one.Frame()
 	save("ui-oneup.png", one)
@@ -113,15 +114,15 @@ func TestPreview(t *testing.T) {
 	save("ui-edit.png", edit)
 
 	// The export dialog.
-	a.mode = 0
-	a.editOpen = false
-	a.exportOpen = true
+	a.mode.Set(0)
+	a.editOpen.Set(false)
+	a.exportOpen.Set(true)
 	dialog := ui.NewTester(a.view, 1180, 760)
 	dialog.Frame()
 	save("ui-export.png", dialog)
 
 	// The lightbox a double click opens: the photo over the mask.
-	a.exportOpen = false
+	a.exportOpen.Set(false)
 	a.openLightbox(a.photos[0].Path)
 	light := ui.NewTester(a.view, 1180, 760)
 	light.Frame()
@@ -135,6 +136,8 @@ func TestPreview(t *testing.T) {
 
 	// And smaller than the fit, which the wheel reaches too.
 	a.lightZoom = 0.5
+	a.lightZoomShown = 0.5
+	a.bumpLight()
 	half := ui.NewTester(a.view, 1180, 760)
 	half.Frame()
 	save("ui-lightbox-half.png", half)

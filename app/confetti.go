@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,10 +18,10 @@ const (
 
 // confettiColors are the colors of the pieces: the app's own accents and a
 // few festive ones, so a burst looks like a celebration and not a warning.
-var confettiColors = []ui.Color{
-	ui.Hex("#5b9bff"), ui.Hex("#f1b24a"), ui.Hex("#f27a9b"),
-	ui.Hex("#46c08a"), ui.Hex("#a25afd"), ui.Hex("#ff8a3d"),
-	ui.Hex("#26c6da"),
+var confettiColors = []s.Color{
+	s.Hex("#5b9bff"), s.Hex("#f1b24a"), s.Hex("#f27a9b"),
+	s.Hex("#46c08a"), s.Hex("#a25afd"), s.Hex("#ff8a3d"),
+	s.Hex("#26c6da"),
 }
 
 // confettiPiece is one piece of a burst: where it starts, which way it flies
@@ -30,7 +31,7 @@ type confettiPiece struct {
 	spin   float32 // degrees per second
 	w, h   float32
 	delay  time.Duration
-	color  ui.Color
+	color  s.Color
 	life   time.Duration
 }
 
@@ -39,6 +40,7 @@ type confettiPiece struct {
 // stage, only smaller, and its pieces fade before they reach the edge.
 type confettiBurst struct {
 	at      time.Time
+	now     time.Time
 	area    ui.Rect
 	x, y    float32 // the field's middle, from the area's top left corner
 	gravity float32
@@ -53,8 +55,13 @@ const confettiSquare float32 = 200
 // control that was pressed and inside area, a box of the window: the pieces
 // never leave the card they celebrate, and they do not vanish at its edge
 // either -- the whole fall happens inside it.
-func (a *app) celebrate(c *ui.Context, el ui.Element, area ui.Rect) {
-	w, h := c.Size()
+func (a *app) celebrate(el ui.Element, area ui.Rect) {
+	c := a.ctx
+	if c == nil {
+		return
+	}
+	sz := c.Size().Peek()
+	w, h := sz.Width, sz.Height
 	if area.W <= 0 || area.H <= 0 {
 		area = ui.Rect{X: w/2 - confettiSquare/2, Y: h/2 - confettiSquare/2, W: confettiSquare, H: confettiSquare}
 	}
@@ -70,29 +77,30 @@ func (a *app) celebrate(c *ui.Context, el ui.Element, area ui.Rect) {
 	// The burst starts where the heart was pressed, kept just inside the area.
 	ox, oy := area.W/2, area.H/2
 	if bx := el.Bounds(); bx.W > 0 {
-		px, py, ok := el.PointerPosition()
-		if !ok || px < 0 || py < 0 {
-			px, py = bx.W/2, bx.H/2
-		}
-		ox = clamp32(bx.X+px-area.X, 6, area.W-6)
-		oy = clamp32(bx.Y+py-area.Y, 6, area.H-6)
+		ox = clamp32(bx.X+bx.W/2-area.X, 6, area.W-6)
+		oy = clamp32(bx.Y+bx.H/2-area.Y, 6, area.H-6)
 	}
 	a.burstAt(c.Now(), rand.New(rand.NewSource(c.Now().UnixNano())), area, ox, oy)
 }
 
 // celebrateHere is a burst in a small square around the element pressed: the
 // viewer and the keyboard have no card to hold the pieces.
-func (a *app) celebrateHere(c *ui.Context, el ui.Element) {
-	w, h := c.Size()
+func (a *app) celebrateHere(el ui.Element) {
+	c := a.ctx
+	if c == nil {
+		return
+	}
+	sz := c.Size().Peek()
+	w, h := sz.Width, sz.Height
 	cx, cy := w/2, h/2
 	if bx := el.Bounds(); bx.W > 0 {
 		cx, cy = bx.X+bx.W/2, bx.Y+bx.H/2
 	}
 	area := ui.Rect{X: cx - confettiSquare/2, Y: cy - confettiSquare/2, W: confettiSquare, H: confettiSquare}
 	// Keep the field in the window.
-	area.X = clamp32(area.X, 0, w-confettiSquare)
-	area.Y = clamp32(area.Y, 0, h-confettiSquare)
-	a.celebrate(c, el, area)
+	area.X = clamp32(area.X, 0, max(w-confettiSquare, 0))
+	area.Y = clamp32(area.Y, 0, max(h-confettiSquare, 0))
+	a.celebrate(el, area)
 }
 
 // burstAt is the burst itself, in an area and from a sequence of chance. The
@@ -132,58 +140,94 @@ func (a *app) burstAt(now time.Time, r *rand.Rand, area ui.Rect, ox, oy float32)
 		}
 	}
 	a.fetti = &confettiBurst{
-		at: now, area: area,
+		at: now, now: now, area: area,
 		x: ox, y: oy, gravity: gravity,
 		pieces: pieces,
 	}
+	a.kickAnim()
 }
 
-// confettiLayer draws the pieces of the burst that is running, in its own
-// area over every panel, and asks for the frames that move them. It takes no
-// input, and the pieces are clipped to the area as a last guard: the ones
-// that would cross its edge have already faded.
-func (a *app) confettiLayer(c *ui.Context) {
-	if reducedMotion(c) || instantMotion(c) {
-		a.fetti = nil
-		return
-	}
-	b := a.fetti
-	if b == nil {
-		return
-	}
-	now := c.Now()
-	if now.Sub(b.at) > confettiLife {
-		a.fetti = nil
-		return
-	}
-	c.AnimationFrame()
-	ui.Box(c).Absolute().Left(b.area.X).Top(b.area.Y).
-		Size(b.area.W, b.area.H).Clip().IgnoreInput(true).AccessHidden(true).Children(func() {
-		for _, p := range b.pieces {
-			t := now.Sub(b.at) - p.delay
-			if t < 0 || t > p.life {
-				continue
-			}
-			secs := float32(t.Seconds())
-			x := b.x + p.vx*secs
-			y := b.y + p.vy*secs + float32(0.5*b.gravity)*secs*secs
-			// A piece turns edge on and shows as a thin line twice a turn.
-			spin := float32(math.Abs(math.Cos(float64(p.spin*secs) * math.Pi / 180)))
-			w := p.w * (0.25 + 0.75*spin)
-			fade := float32(1)
-			// It fades as it comes near the edge, so none is cut in half.
-			edge := maxFloat32(abs32(x/b.area.W*2-1), abs32(y/b.area.H*2-1))
-			if edge > 0.9 {
-				fade *= clamp32((1-edge)/0.1, 0, 1)
-			}
-			// And again at the end of its fall.
-			if left := p.life - t; left < 300*time.Millisecond {
-				fade *= float32(left) / float32(300*time.Millisecond)
-			}
-			col := ui.RGBA(p.color.R, p.color.G, p.color.B, float32(p.color.A)/255*fade)
-			ui.Box(c).Absolute().Left(x).Top(y).Size(w, p.h).
-				Radius(1).Background(col).Rotate(p.spin * secs)
+// confettiLayer draws the pieces of the burst that is running via a single
+// custom-painted overlay box, using p.RepaintNext() / FrameLoop so no elements
+// are rebuilt per frame.
+func (a *app) confettiLayer() {
+	c := ui.Current()
+	ui.Show(func() bool {
+		_ = a.animTick.Get()
+		if reducedMotion() || instantMotion() {
+			return false
 		}
+		b := a.fetti
+		return b != nil && b.now.Sub(b.at) <= confettiLife
+	}, func() {
+		var el ui.Element
+		el = ui.Box().Ref(&el).Style(
+			s.Position(s.Absolute),
+			s.Left(func() s.Length {
+				_ = a.animTick.Get()
+				if a.fetti == nil {
+					return s.Offset(0)
+				}
+				return s.Offset(a.fetti.area.X)
+			}),
+			s.Top(func() s.Length {
+				_ = a.animTick.Get()
+				if a.fetti == nil {
+					return s.Offset(0)
+				}
+				return s.Offset(a.fetti.area.Y)
+			}),
+			s.Width(func() s.Length {
+				_ = a.animTick.Get()
+				if a.fetti == nil {
+					return s.Px(0)
+				}
+				return s.Px(a.fetti.area.W)
+			}),
+			s.Height(func() s.Length {
+				_ = a.animTick.Get()
+				if a.fetti == nil {
+					return s.Px(0)
+				}
+				return s.Px(a.fetti.area.H)
+			}),
+			s.Overflow(s.Clip),
+		).IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+			b := a.fetti
+			if b == nil {
+				return
+			}
+			now := p.Now()
+			if now.Sub(b.at) > confettiLife {
+				return
+			}
+			for _, piece := range b.pieces {
+				t := now.Sub(b.at) - piece.delay
+				if t < 0 || t > piece.life {
+					continue
+				}
+				secs := float32(t.Seconds())
+				x := b.x + piece.vx*secs
+				y := b.y + piece.vy*secs + float32(0.5*b.gravity)*secs*secs
+				spin := float32(math.Abs(math.Cos(float64(piece.spin*secs) * math.Pi / 180)))
+				w := piece.w * (0.25 + 0.75*spin)
+				fade := float32(1)
+				edge := maxFloat32(abs32(x/b.area.W*2-1), abs32(y/b.area.H*2-1))
+				if edge > 0.9 {
+					fade *= clamp32((1-edge)/0.1, 0, 1)
+				}
+				if left := piece.life - t; left < 300*time.Millisecond {
+					fade *= float32(left) / float32(300*time.Millisecond)
+				}
+				col := s.RGBA(piece.color.R, piece.color.G, piece.color.B, float32(piece.color.A)/255*fade)
+				pr := ui.Rect{X: r.X + x, Y: r.Y + y, W: w, H: piece.h}
+				p.Transform(ui.Rotation(piece.spin*secs).Around(pr.X+pr.W/2, pr.Y+pr.H/2), func() {
+					p.Fill(pr, col, 1)
+				})
+			}
+			p.RepaintNext()
+		})
+		_ = c
 	})
 }
 

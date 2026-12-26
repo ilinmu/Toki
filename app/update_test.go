@@ -110,8 +110,8 @@ func TestABuildThatCannotUpdateItselfSaysSo(t *testing.T) {
 	}
 
 	a.finishUpdateCheck(up, err)
-	if a.updPhase != updateUnavailable {
-		t.Fatalf("phase %v after the check, want updateUnavailable", a.updPhase)
+	if a.updPhase.Peek() != updateUnavailable {
+		t.Fatalf("phase %v after the check, want updateUnavailable", a.updPhase.Peek())
 	}
 	if !strings.Contains(a.updateSummary(), "不能自动更新") {
 		t.Fatalf("the settings say %q", a.updateSummary())
@@ -173,17 +173,17 @@ func TestANewerVersionOpensThePanelByItself(t *testing.T) {
 	a := updateApp(t, &fakeUpdates{enabled: true, up: up})
 
 	checked(t, a)
-	if a.updPhase != updateFound {
-		t.Fatalf("phase %v after a newer version, want updateFound", a.updPhase)
+	if a.updPhase.Peek() != updateFound {
+		t.Fatalf("phase %v after a newer version, want updateFound", a.updPhase.Peek())
 	}
-	if !a.updOpen {
+	if !a.updOpen.Peek() {
 		t.Fatal("the panel did not open on a newer version")
 	}
 	if a.updAvail == nil || a.updAvail.Version != "0.2.0" {
 		t.Fatalf("the panel offers %+v", a.updAvail)
 	}
-	if !strings.Contains(a.status, "0.2.0") {
-		t.Fatalf("the status bar says %q", a.status)
+	if !strings.Contains(a.status.Peek(), "0.2.0") {
+		t.Fatalf("the status bar says %q", a.status.Peek())
 	}
 
 	view := ui.NewTester(a.view, 1000, 700)
@@ -197,7 +197,7 @@ func TestANewerVersionOpensThePanelByItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if a.updOpen {
+	if a.updOpen.Peek() {
 		t.Fatal("稍后 did not close the panel")
 	}
 }
@@ -207,7 +207,7 @@ func TestANewerVersionOpensThePanelByItself(t *testing.T) {
 func TestTheTitleBarCarriesTheNewVersion(t *testing.T) {
 	a := updateApp(t, &fakeUpdates{enabled: true})
 	a.updAvail = &remoteUpdate{Version: "0.2.0", install: func(context.Context, func(int64, int64)) error { return nil }}
-	a.updPhase = updateFound
+	a.updPhase.Set(updateFound)
 
 	view := ui.NewTester(a.view, 1100, 720)
 	view.Frame()
@@ -218,7 +218,7 @@ func TestTheTitleBarCarriesTheNewVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if !a.updOpen {
+	if !a.updOpen.Peek() {
 		t.Fatal("the pill did not open the update panel")
 	}
 }
@@ -228,10 +228,10 @@ func TestTheTitleBarCarriesTheNewVersion(t *testing.T) {
 func TestAnUpToDateCheckOnlyOpensThePanelWhenAsked(t *testing.T) {
 	a := updateApp(t, &fakeUpdates{enabled: true})
 	a.finishUpdateCheck(nil, nil)
-	if a.updPhase != updateLatest {
-		t.Fatalf("phase %v after an up-to-date check, want updateLatest", a.updPhase)
+	if a.updPhase.Peek() != updateLatest {
+		t.Fatalf("phase %v after an up-to-date check, want updateLatest", a.updPhase.Peek())
 	}
-	if a.updOpen {
+	if a.updOpen.Peek() {
 		t.Fatal("an automatic check that found nothing opened the panel")
 	}
 	if !strings.Contains(a.updateSummary(), "已是最新版本") {
@@ -239,9 +239,10 @@ func TestAnUpToDateCheckOnlyOpensThePanelWhenAsked(t *testing.T) {
 	}
 
 	// The user asked: the panel says the same thing and stays to be read.
-	a.updManual, a.updOpen = true, true
+	a.updManual = true
+	a.updOpen.Set(true)
 	a.finishUpdateCheck(nil, nil)
-	if !a.updOpen {
+	if !a.updOpen.Peek() {
 		t.Fatal("the panel did not stay open when the user asked for the check")
 	}
 }
@@ -250,14 +251,15 @@ func TestAnUpToDateCheckOnlyOpensThePanelWhenAsked(t *testing.T) {
 // panel says why and offers to try again.
 func TestAFailedCheckOffersARetry(t *testing.T) {
 	a := updateApp(t, &fakeUpdates{enabled: true})
-	a.updManual, a.updOpen = true, true
+	a.updManual = true
+	a.updOpen.Set(true)
 	a.finishUpdateCheck(nil, errors.New("dial tcp: no route to host"))
 
-	if a.updPhase != updateFailed {
-		t.Fatalf("phase %v after a failed check, want updateFailed", a.updPhase)
+	if a.updPhase.Peek() != updateFailed {
+		t.Fatalf("phase %v after a failed check, want updateFailed", a.updPhase.Peek())
 	}
-	if !strings.Contains(a.updErr, "no route") {
-		t.Fatalf("the failure reads %q", a.updErr)
+	if !strings.Contains(a.updErr.Peek(), "no route") {
+		t.Fatalf("the failure reads %q", a.updErr.Peek())
 	}
 	if !strings.Contains(a.updateSummary(), "上次检查失败") {
 		t.Fatalf("the settings say %q", a.updateSummary())
@@ -282,20 +284,21 @@ func TestInstallingReportsProgressAndWaitsForARestart(t *testing.T) {
 		return nil
 	}}
 	a := updateApp(t, &fakeUpdates{enabled: true})
-	a.updAvail, a.updPhase = up, updateFound
+	a.updAvail = up
+	a.updPhase.Set(updateFound)
 
 	a.stageUpdate(up)
-	if a.updProgress != 1 {
-		t.Fatalf("the download reports %v, want 1", a.updProgress)
+	if a.updProgress.Peek() != 1 {
+		t.Fatalf("the download reports %v, want 1", a.updProgress.Peek())
 	}
-	if a.updPhase != updateInstalled {
-		t.Fatalf("phase %v after the download, want updateInstalled", a.updPhase)
+	if a.updPhase.Peek() != updateInstalled {
+		t.Fatalf("phase %v after the download, want updateInstalled", a.updPhase.Peek())
 	}
-	if !strings.Contains(a.status, "重启") {
-		t.Fatalf("the status bar says %q", a.status)
+	if !strings.Contains(a.status.Peek(), "重启") {
+		t.Fatalf("the status bar says %q", a.status.Peek())
 	}
 
-	a.updOpen = true
+	a.updOpen.Set(true)
 	view := ui.NewTester(a.view, 1000, 700)
 	view.Frame()
 	for _, want := range []string{"新版本 0.2.0", "重启应用后运行它", "立即重启"} {
@@ -317,19 +320,19 @@ func TestADownloadedVersionOffersTheRestart(t *testing.T) {
 	f := &fakeUpdates{enabled: true, up: &remoteUpdate{Version: "0.2.0"}}
 	a := updateApp(t, f)
 	a.updAvail = f.up
-	a.updPhase = updateInstalled
+	a.updPhase.Set(updateInstalled)
 	// The viewer draws no dialogs, so asking from it leaves it first.
-	a.lightbox = true
+	a.lightbox.Set(true)
 
 	a.checkForUpdates(true)
-	if a.lightbox {
+	if a.lightbox.Peek() {
 		t.Fatal("a check asked for in the lightbox did not leave it")
 	}
 	if f.checks != 0 {
 		t.Fatalf("the feed was asked %d times with a download waiting", f.checks)
 	}
-	if a.updPhase != updateInstalled || !a.updOpen {
-		t.Fatalf("the panel shows phase %v, open %v", a.updPhase, a.updOpen)
+	if a.updPhase.Peek() != updateInstalled || !a.updOpen.Peek() {
+		t.Fatalf("the panel shows phase %v, open %v", a.updPhase.Peek(), a.updOpen.Peek())
 	}
 }
 
@@ -341,17 +344,18 @@ func TestAFailedDownloadKeepsTheVersionToRetry(t *testing.T) {
 		return errors.New("connection reset")
 	}}
 	a := updateApp(t, &fakeUpdates{enabled: true})
-	a.updAvail, a.updPhase = up, updateFound
+	a.updAvail = up
+	a.updPhase.Set(updateFound)
 
 	a.stageUpdate(up)
-	if a.updPhase != updateFailed {
-		t.Fatalf("phase %v after a broken download, want updateFailed", a.updPhase)
+	if a.updPhase.Peek() != updateFailed {
+		t.Fatalf("phase %v after a broken download, want updateFailed", a.updPhase.Peek())
 	}
-	if !strings.Contains(a.updErr, "connection reset") {
-		t.Fatalf("the failure reads %q", a.updErr)
+	if !strings.Contains(a.updErr.Peek(), "connection reset") {
+		t.Fatalf("the failure reads %q", a.updErr.Peek())
 	}
 
-	a.updOpen = true
+	a.updOpen.Set(true)
 	view := ui.NewTester(a.view, 1000, 700)
 	view.Frame()
 	for _, want := range []string{"下载失败", "重试"} {
@@ -365,16 +369,17 @@ func TestAFailedDownloadKeepsTheVersionToRetry(t *testing.T) {
 // runs: the answer goes to the title bar, not back into a modal window.
 func TestClosedCheckingPanelStaysClosed(t *testing.T) {
 	a := updateApp(t, &fakeUpdates{enabled: true})
-	a.updManual, a.updOpen = true, true
-	a.updPhase = updateChecking
-	a.updOpen = false // the user closed it
+	a.updManual = true
+	a.updOpen.Set(true)
+	a.updPhase.Set(updateChecking)
+	a.updOpen.Set(false) // the user closed it
 
 	a.finishUpdateCheck(&remoteUpdate{Version: "0.2.0"}, nil)
-	if a.updOpen {
+	if a.updOpen.Peek() {
 		t.Fatal("the panel came back after the user closed it")
 	}
-	if a.updPhase != updateFound {
-		t.Fatalf("phase %v, want updateFound", a.updPhase)
+	if a.updPhase.Peek() != updateFound {
+		t.Fatalf("phase %v, want updateFound", a.updPhase.Peek())
 	}
 
 	view := ui.NewTester(a.view, 1100, 720)
@@ -388,11 +393,13 @@ func TestClosedCheckingPanelStaysClosed(t *testing.T) {
 // choosing automatic checks writes the preference.
 func TestTheSettingsOfferTheUpdatePreference(t *testing.T) {
 	a := updateApp(t, &fakeUpdates{enabled: true})
-	a.updPhase = updateLatest
+	a.updPhase.Set(updateLatest)
 	// A check just ran, so turning the preference on arms the timer instead
 	// of starting a check of its own.
-	a.set.UpdateCheckedAt = time.Now().Unix()
-	a.settingsOpen = true
+	nowUnix := time.Now().Unix()
+	a.set.UpdateCheckedAt = nowUnix
+	a.updCheckedAt.Set(nowUnix)
+	a.settingsOpen.Set(true)
 
 	view := ui.NewTester(a.view, 1180, 780)
 	view.Frame()

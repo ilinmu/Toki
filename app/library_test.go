@@ -189,14 +189,14 @@ func TestFiltersAndSearch(t *testing.T) {
 	if got := len(a.photos); got != 2 {
 		t.Fatalf("%d photos, want 2", got)
 	}
-	a.query = "beach"
+	a.query.Set("beach")
 	a.viewKey = ""
 	a.rebuild()
 	if got := len(a.photos); got != 1 || a.photos[0].Name != "beach-sunset.png" {
 		t.Fatalf("search found %d photos", len(a.photos))
 	}
-	a.query = ""
-	a.minStars = 1
+	a.query.Set("")
+	a.minStars.Set(1)
 	a.viewKey = ""
 	beach := a.lib.Get(filepath.Join(dir, "beach-sunset.png"))
 	beach.Stars = 3
@@ -206,13 +206,13 @@ func TestFiltersAndSearch(t *testing.T) {
 	if got := len(a.photos); got != 1 {
 		t.Fatalf("star filter shows %d photos, want 1", len(a.photos))
 	}
-	a.nav = "tag:假期"
+	a.nav.Set("tag:假期")
 	a.viewKey = ""
 	a.rebuild()
 	if got := len(a.photos); got != 1 {
 		t.Fatalf("tag filter shows %d photos, want 1", len(a.photos))
 	}
-	a.nav = "year:" + itoa(time.Now().Year())
+	a.nav.Set("year:" + itoa(time.Now().Year()))
 	a.viewKey = ""
 	a.rebuild()
 	if got := len(a.photos); got != 1 {
@@ -283,7 +283,7 @@ func TestRemovingAFolderKeepsEveryFile(t *testing.T) {
 		t.Fatal("the photo was not imported")
 	}
 
-	a.nav = "folder:" + dir
+	a.nav.Set("folder:" + dir)
 	a.removeFolder(dir)
 
 	if _, err := os.Stat(path); err != nil {
@@ -295,8 +295,8 @@ func TestRemovingAFolderKeepsEveryFile(t *testing.T) {
 	if len(a.lib.FolderList()) != 0 {
 		t.Fatal("the folder is still watched")
 	}
-	if a.nav != "all" {
-		t.Fatalf("the view stayed on the removed folder: %q", a.nav)
+	if a.nav.Peek() != "all" {
+		t.Fatalf("the view stayed on the removed folder: %q", a.nav.Peek())
 	}
 }
 
@@ -330,15 +330,15 @@ func TestRemovingAFolderKeepsItsFavorites(t *testing.T) {
 	if _, err := os.Stat(fav); err != nil {
 		t.Fatalf("removing the folder deleted a file: %v", err)
 	}
-	if !strings.Contains(a.status, "1 张收藏") {
-		t.Fatalf("the status does not say what was kept: %q", a.status)
+	if !strings.Contains(a.status.Peek(), "1 张收藏") {
+		t.Fatalf("the status does not say what was kept: %q", a.status.Peek())
 	}
 	if a.lib.Get(fav).Root != dir {
 		t.Fatal("the kept photo forgot the folder it is in")
 	}
 
 	// The favorite no longer needs the folder: it is a photo of the library.
-	a.nav = "favorites"
+	a.nav.Set("favorites")
 	a.rebuild()
 	if len(a.photos) != 1 || a.photos[0].Path != fav {
 		t.Fatalf("the favorites view shows %d photos, want the kept one", len(a.photos))

@@ -45,28 +45,27 @@ func TestPreviewStates(t *testing.T) {
 	}
 
 	// One photo chosen: the card's mark, the inspector and the batch bar.
-	a.sel.Clear()
-	a.sel.Add(a.photos[0].Path)
-	a.current = a.photos[0].Path
+	a.sel.Replace(a.photos[0].Path)
+	a.current.Set(a.photos[0].Path)
 	chosen := ui.NewTester(a.view, 1180, 760)
 	chosen.Frame()
 	save("ui-selected.png", chosen)
 
 	// The command palette over the library.
-	a.commandOpen = true
-	a.commandQuery = "猫"
+	a.commandOpen.Set(true)
+	a.commandQuery.Set("猫")
 	command := ui.NewTester(a.view, 1180, 760)
 	command.Frame()
 	save("ui-command.png", command)
-	a.commandOpen = false
+	a.commandOpen.Set(false)
 
 	// The new album dialog.
-	a.albumName = "海边的周末"
-	a.newAlbumOpen = true
+	a.albumName.Set("海边的周末")
+	a.newAlbumOpen.Set(true)
 	album := ui.NewTester(a.view, 1180, 760)
 	album.Frame()
 	save("ui-new-album.png", album)
-	a.newAlbumOpen = false
+	a.newAlbumOpen.Set(false)
 
 	// Many chosen: the inspector's batch panel.
 	a.sel.Clear()
@@ -80,36 +79,38 @@ func TestPreviewStates(t *testing.T) {
 	// The masonry with its date rail, and the rail after scrolling halfway:
 	// the handle and the dates have to follow the flow.
 	a.sel.Clear()
-	a.mode, a.layout = 0, 1
-	a.libScroll.Y = 0
+	a.mode.Set(0)
+	a.layout.Set(1)
+	a.libScroll.ScrollTo(0, 0)
 	masonry := ui.NewTester(a.view, 1180, 760)
 	masonry.Frame()
 	masonry.Frame()
 	save("ui-masonry.png", masonry)
 
-	a.libScroll.Y = 900
+	a.libScroll.ScrollTo(0, 900)
 	scrolled := ui.NewTester(a.view, 1180, 760)
 	scrolled.Frame()
 	scrolled.Frame()
 	save("ui-masonry-scrolled.png", scrolled)
 
 	// The live search the title bar's field does.
-	a.layout = 0
-	a.query = "猫"
+	a.layout.Set(0)
+	a.query.Set("猫")
 	a.viewKey = ""
 	search := ui.NewTester(a.view, 1180, 760)
 	search.Frame()
 	save("ui-search.png", search)
-	a.query = ""
+	a.query.Set("")
 
 	// The confetti of a favorite on a card, from its heart and inside the
 	// card, a moment after it was set off.
-	a.mode, a.layout = 0, 1
-	a.libScroll.Y = 0
+	a.mode.Set(0)
+	a.layout.Set(1)
+	a.libScroll.ScrollTo(0, 0)
 	confetti := ui.NewTester(a.view, 1180, 760)
 	confetti.Frame()
 	if len(a.photos) > 1 {
-		if card, ok := confetti.Access(a.photos[1].Name); ok {
+		if card, ok := confetti.AccessNamed(a.photos[1].Name); ok {
 			area := card.Bounds
 			a.burstAt(confetti.Now(), rand.New(rand.NewSource(7)),
 				area, area.W-16, 16)

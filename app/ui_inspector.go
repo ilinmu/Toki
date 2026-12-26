@@ -6,231 +6,287 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type inspectorPreviewMatch struct{}
 
+type inspectorStateKey struct {
+	kind string
+	path string
+}
+
 // inspectorPanel is the column on the right: what is chosen, its properties, its
 // tags, its albums and what can be done with it.
-func (a *app) inspectorPanel(c *ui.Context, bpChanged bool) {
-	p := a.paletteNow()
-	col := ui.Column(c).Key("inspector-pane").Width(inspectorWidth).Shrink(0).Background(p.chrome)
+func (a *app) inspectorPanel(bpChanged bool) {
+	attrs := []s.Attr{s.Width(inspectorWidth), s.NoShrink(true), s.Background(tok.chrome)}
 	if bpChanged {
-		col = col.Transition(ui.ElementTransition{Duration: -1})
+		attrs = append(attrs, ui.Animate(nil))
 	} else if a.hasRendered {
 		dur := durPanelMouse
 		if a.inspectorKeyboard {
 			dur = durPanelKey
 		}
-		col = col.Transition(ui.ElementTransition{
-			Duration:     dur,
-			Ease:         motionEase,
-			Enter:        &ui.Motion{XPercent: 100, Opacity: 0},
-			Exit:         &ui.Motion{XPercent: 100, Opacity: 0},
-			ExitDuration: 180 * time.Millisecond,
-		})
+		attrs = append(attrs,
+			s.Enter(s.TranslatePercent(100, 0), s.Opacity(0)),
+			s.Exit(s.TranslatePercent(100, 0), s.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: dur, Ease: motionEase},
+				Pose:         true,
+				Opacity:      true,
+				ExitDuration: 180 * time.Millisecond,
+			}),
+		)
 	}
-	col.Children(func() {
-		ui.Row(c).Height(titlebarHeight).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.inspectorHeading(c, "信息")
-			ui.Spacer(c).Grow(1)
-			if a.iconButton(c, icons.x, "隐藏照片信息 (⇧⌘I)", false).Clicked() {
+	a.inspectorKeyboard = false
+
+	ui.Column().Key("inspector-pane").Style(attrs...).Children(func() {
+		ui.Row().Style(s.Height(titlebarHeight), s.Padding(0, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
+			a.inspectorHeading("信息")
+			ui.Spacer().Style(s.Grow(1))
+			a.iconButton(icons.x, "隐藏照片信息 (⇧⌘I)", nil).OnClick(func() {
+				a.bpChanged = false
 				a.inspectorKeyboard = false
-				a.inspectorOpen = false
-			}
+				a.inspectorOpen.Set(false)
+			})
 		})
-		a.hairline(c, false)
-		ui.Scroll(c).Grow(1).Children(func() {
-			selected := a.selected()
-			stateKey := "insp-overview"
-			var single *Photo
-			switch {
-			case len(selected) > 1:
-				stateKey = "insp-many"
-			case len(selected) == 1:
-				stateKey = "insp-photo"
-				single = selected[0]
-			default:
-				if ph := a.lib.Get(a.current); ph != nil && a.mode == 2 {
-					stateKey = "insp-photo"
-					single = ph
-				}
-			}
-			body := ui.Column(c).Key(stateKey).Padding(16).Gap(4)
-			if a.hasRendered {
-				body = body.Transition(ui.ElementTransition{
-					Duration:     240 * time.Millisecond,
-					Ease:         motionEase,
-					Enter:        &ui.Motion{Y: 6, Opacity: 0},
-					Exit:         &ui.Motion{Opacity: 0},
-					ExitDuration: 100 * time.Millisecond,
-				})
-			}
-			body.Children(func() {
-				switch stateKey {
-				case "insp-many":
-					a.inspectorMany(c, selected)
-				case "insp-photo":
-					a.inspectorPhoto(c, single)
+		a.hairline(false)
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			stateKey := func() inspectorStateKey {
+				selected := a.selectedReactive()
+				switch {
+				case len(selected) > 1:
+					return inspectorStateKey{kind: "insp-many"}
+				case len(selected) == 1:
+					return inspectorStateKey{kind: "insp-photo", path: selected[0].Path}
 				default:
-					a.inspectorOverview(c)
+					cur := a.current.Get()
+					if a.mode.Get() == 2 && a.lib.Get(cur) != nil {
+						return inspectorStateKey{kind: "insp-photo", path: cur}
+					}
+					return inspectorStateKey{kind: "insp-overview"}
 				}
+			}
+
+			ui.DynamicOn(stateKey, func(k inspectorStateKey) {
+				bodyAttrs := []s.Attr{s.Padding(16), s.Gap(4)}
+				if a.hasRendered {
+					bodyAttrs = append(bodyAttrs,
+						s.Enter(s.Y(6), s.Opacity(0)),
+						s.Exit(s.Opacity(0)),
+						ui.Animate(&ui.Transition{
+							Animation:    ui.Animation{Duration: 240 * time.Millisecond, Ease: motionEase},
+							Pose:         true,
+							Opacity:      true,
+							ExitDuration: 100 * time.Millisecond,
+						}),
+					)
+				}
+				ui.Column().Key(k.kind).Style(bodyAttrs...).Children(func() {
+					switch k.kind {
+					case "insp-many":
+						a.inspectorMany()
+					case "insp-photo":
+						if ph := a.lib.Get(k.path); ph != nil {
+							a.inspectorPhoto(ph)
+						} else {
+							a.inspectorOverview()
+						}
+					default:
+						a.inspectorOverview()
+					}
+				})
 			})
 		})
 	})
 }
 
 // inspectorSection is a titled part of the inspector, under a hairline.
-func (a *app) inspectorSection(c *ui.Context, title string, fn func()) {
-	p := a.paletteNow()
-	ui.Box(c).Height(8)
-	a.hairline(c, false)
-	ui.Column(c).PaddingY(10).Gap(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			a.inspectorHeading(c, title)
-			ui.Spacer(c).Grow(1)
+func (a *app) inspectorSection(title string, fn func()) {
+	ui.Box().Style(s.Height(8))
+	a.hairline(false)
+	ui.Column().Style(s.Padding(10, 0, 10, 0), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			a.inspectorHeading(title)
+			ui.Spacer().Style(s.Grow(1))
 		})
 		fn()
 	})
-	_ = p
 }
 
 // inspectorOverview is what the inspector shows when no photo is chosen: what
 // the library holds.
-func (a *app) inspectorOverview(c *ui.Context) {
-	p := a.paletteNow()
-	d := a.library()
-	counts := d.counts
-	ui.Column(c).Gap(8).PaddingY(12).Children(func() {
-		ui.Box(c).Size(44, 44).Radius(10).Border(1, p.borderSubtle).Background(p.elevated).
-			Center().Children(func() { glyph(c, icons.info, 20, p.textSecondary) })
-		ui.Text(c, "选择一张照片").FontSize(15).Bold()
-		ui.Text(c, "在照片上单击可查看拍摄信息、评分、标签和所属相册。").
-			FontSize(12).TextColor(p.textSecondary).Wrap()
+func (a *app) inspectorOverview() {
+	libMemo := ui.NewMemoFunc(func() *libraryData {
+		_ = a.libRev.Get()
+		return a.library()
+	}, func(x, y *libraryData) bool { return x == y })
+
+	ui.Column().Style(s.Gap(8), s.Padding(12, 0, 12, 0)).Children(func() {
+		ui.Box().Style(s.Width(44), s.Height(44), s.Radius(10), s.BorderWidth(1), s.BorderColor(tok.borderSubtle), s.Background(tok.elevated), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			glyph(icons.info, 20, tok.textSecondary)
+		})
+		ui.Text("选择一张照片").Style(s.FontSize(15), s.FontWeight(s.Bold))
+		ui.Text("在照片上单击可查看拍摄信息、评分、标签和所属相册。").
+			Style(s.FontSize(12), s.TextColor(tok.textSecondary))
 	})
-	a.hairline(c, false)
-	ui.Column(c).Padding(12, 0).Gap(2).Children(func() {
-		a.inspectorHeading(c, "资料库")
-		ui.Box(c).Height(4)
-		a.overviewRow(c, "照片", itoa(counts.all))
-		a.overviewRow(c, "收藏", itoa(counts.favorites))
-		a.overviewRow(c, "已编辑", itoa(counts.edited))
-		a.overviewRow(c, "相册", itoa(len(d.albums)))
-		a.overviewRow(c, "标签", itoa(len(d.tags)))
-		a.overviewRow(c, "占用空间", humanSize(counts.bytes))
+	a.hairline(false)
+	ui.Column().Style(s.Padding(12, 0), s.Gap(2)).Children(func() {
+		a.inspectorHeading("资料库")
+		ui.Box().Style(s.Height(4))
+		a.overviewRow("照片", func() string { return itoa(libMemo.Get().counts.all) })
+		a.overviewRow("收藏", func() string { return itoa(libMemo.Get().counts.favorites) })
+		a.overviewRow("已编辑", func() string { return itoa(libMemo.Get().counts.edited) })
+		a.overviewRow("相册", func() string { return itoa(len(libMemo.Get().albums)) })
+		a.overviewRow("标签", func() string { return itoa(len(libMemo.Get().tags)) })
+		a.overviewRow("占用空间", func() string { return humanSize(libMemo.Get().counts.bytes) })
 	})
 }
 
 // overviewRow is one line of the library overview.
-func (a *app) overviewRow(c *ui.Context, label, value string) {
-	p := a.paletteNow()
-	ui.Row(c).Gap(8).Padding(4, 0).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(p.textSecondary).Grow(1)
-		ui.Text(c, value).FontSize(12).Bold().TextColor(p.textPrimary)
+func (a *app) overviewRow(label string, value func() string) {
+	ui.Row().Style(s.Gap(8), s.Padding(4, 0)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12), s.TextColor(tok.textSecondary), s.Grow(1))
+		ui.Text(value).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(tok.textPrimary))
 	})
 }
 
 // inspectorPhoto is the inspector for one photo.
-func (a *app) inspectorPhoto(c *ui.Context, ph *Photo) {
-	p := a.paletteNow()
-	// The picture, cropped to 4:3 as the prototype's preview is: the heart's
-	// confetti plays on it.
-	preview := ui.Box(c).FillWidth().AspectRatio(4.0 / 3.0).Radius(4).Clip().Background(p.imageMat).
-		Transition(ui.ElementTransition{
+func (a *app) inspectorPhoto(ph *Photo) {
+	bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+		_ = a.thumbRev.Get()
+		_ = a.draftRev.Get()
+		_ = a.libRev.Get()
+		b, _ := a.previewBitmap(ph, 480)
+		return b
+	}, func(x, y *ui.Bitmap) bool { return x == y })
+
+	preview := ui.Box().Style(
+		s.Width(s.Fill), s.AspectRatio(4.0/3.0), s.Radius(4), s.Overflow(s.Clip), s.Background(tok.imageMat),
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: 240 * time.Millisecond, Ease: motionEase},
+			Position:     true,
+			Size:         true,
+			Colors:       true,
+			Shadow:       true,
 			Match:        inspectorPreviewMatch{},
-			Duration:     240 * time.Millisecond,
-			Ease:         motionEase,
 			ScaleContent: true,
-		}).
-		Children(func() {
-			// The inspector is small: show any cached thumbnail at once, and
-			// let the 480px version replace it when it is ready.
-			if bmp, ready := a.previewBitmap(ph, 480); ready {
-				ui.Image(c, bmp).Fit(ui.Cover).Fill()
-			}
+		}),
+	).Children(func() {
+		ui.Show(func() bool { return bmpMemo.Get() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
-	ui.Column(c).PaddingY(10).Gap(2).Children(func() {
-		ui.Text(c, ph.Name).FontSize(20).Bold().Wrap()
-		meta := ph.Taken().Format("2006-01-02 15:04")
-		if !ph.Edit.IsZero() {
-			meta += " · 已编辑"
-		}
-		ui.Text(c, meta).FontSize(12).TextColor(p.textSecondary)
-	})
-	// The rating, and the heart beside it.
-	ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-		a.ratingRow(c, ph, 16)
-		ui.Spacer(c).Grow(1)
-		ic := icons.heart
-		col := p.textSecondary
-		tip := "收藏 (F)"
-		if ph.Favorite {
-			ic, col, tip = icons.heartFilled, p.favorite, "取消收藏 (F)"
-		}
-		heart := a.iconButtonTint(c, ic, tip, col)
-		if heart.Clicked() {
-			ph.Favorite = !ph.Favorite
-			a.save()
-			a.viewKey = ""
-			if ph.Favorite {
-				a.celebrate(c, heart, preview.Bounds())
-			}
-		}
 	})
 
-	a.inspectorSection(c, "照片信息", func() {
-		a.infoRow(c, "文件名", ph.Name)
-		a.infoRow(c, "尺寸", fmt.Sprintf("%d × %d", ph.Width, ph.Height))
-		a.infoRow(c, "文件大小", humanSize(ph.Size))
-		a.infoRow(c, "拍摄时间", ph.Taken().Format("2006-01-02 15:04:05"))
-		a.infoRow(c, "文件夹", filepath.Base(filepath.Dir(ph.Path)))
-		a.infoRow(c, "相册", a.albumNames(ph))
+	ui.Column().Style(s.Padding(10, 0, 10, 0), s.Gap(2)).Children(func() {
+		ui.Text(ph.Name).Style(s.FontSize(20), s.FontWeight(s.Bold))
+		ui.Text(func() string {
+			_ = a.libRev.Get()
+			meta := ph.Taken().Format("2006-01-02 15:04")
+			if !ph.Edit.IsZero() {
+				meta += " · 已编辑"
+			}
+			return meta
+		}).Style(s.FontSize(12), s.TextColor(tok.textSecondary))
+	})
+
+	// Rating and favorite heart.
+	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+		a.ratingRow(ph, 16)
+		ui.Spacer().Style(s.Grow(1))
+		heart := a.iconButtonTint(
+			func() *ui.SVG {
+				_ = a.libRev.Get()
+				if ph.Favorite {
+					return icons.heartFilled
+				}
+				return icons.heart
+			},
+			func() string {
+				_ = a.libRev.Get()
+				if ph.Favorite {
+					return "取消收藏 (F)"
+				}
+				return "收藏 (F)"
+			},
+			func() s.Color {
+				_ = a.libRev.Get()
+				if ph.Favorite {
+					return tok.favorite
+				}
+				return tok.textSecondary
+			},
+		)
+		heart.OnClick(func() {
+			ph.Favorite = !ph.Favorite
+			a.viewKey = ""
+			a.save()
+			if ph.Favorite {
+				a.celebrate(heart, preview.Bounds())
+			}
+		})
+	})
+
+	a.inspectorSection("照片信息", func() {
+		a.infoRowStatic("文件名", ph.Name)
+		a.infoRowStatic("尺寸", fmt.Sprintf("%d × %d", ph.Width, ph.Height))
+		a.infoRowStatic("文件大小", humanSize(ph.Size))
+		a.infoRowStatic("拍摄时间", ph.Taken().Format("2006-01-02 15:04:05"))
+		a.infoRowStatic("文件夹", filepath.Base(filepath.Dir(ph.Path)))
+		a.infoRow("相册", func() string {
+			_ = a.libRev.Get()
+			return a.albumNames(ph)
+		})
 		if ph.Make != "" || ph.Model != "" {
-			a.infoRow(c, "相机", strings.TrimSpace(ph.Make+" "+ph.Model))
+			a.infoRowStatic("相机", strings.TrimSpace(ph.Make+" "+ph.Model))
 		}
 		if ph.ISO > 0 {
-			a.infoRow(c, "ISO", itoa(ph.ISO))
+			a.infoRowStatic("ISO", itoa(ph.ISO))
 		}
 		if ph.FNumber > 0 {
-			a.infoRow(c, "光圈", fmt.Sprintf("f/%.1f", ph.FNumber))
+			a.infoRowStatic("光圈", fmt.Sprintf("f/%.1f", ph.FNumber))
 		}
 		if ph.ExposureTime != "" {
-			a.infoRow(c, "曝光", ph.ExposureTime)
+			a.infoRowStatic("曝光", ph.ExposureTime)
 		}
 		if ph.FocalLength > 0 {
-			a.infoRow(c, "焦距", itoa(ph.FocalLength)+" mm")
+			a.infoRowStatic("焦距", itoa(ph.FocalLength)+" mm")
 		}
 		if ph.HasGPS {
-			a.infoRow(c, "位置", fmt.Sprintf("%.5f, %.5f", ph.Lat, ph.Lon))
+			a.infoRowStatic("位置", fmt.Sprintf("%.5f, %.5f", ph.Lat, ph.Lon))
 		}
 	})
 
-	a.inspectorSection(c, "标签", func() {
-		if len(ph.Tags) == 0 {
-			ui.Text(c, "还没有标签").FontSize(11).TextColor(p.textDisabled)
-		}
-		ui.Row(c).Wrap().Gap(4).Children(func() {
-			for i, tag := range ph.Tags {
-				i, tag := i, tag
-				chip := a.cardChip(c.Key("tag:"+tag), tag, true).
-					Transition(ui.ElementTransition{
-						Position:     true,
-						Duration:     200 * time.Millisecond,
-						Ease:         ui.EaseInOut,
-						Enter:        &ui.Motion{Scale: 0.85, Opacity: 0},
-						Exit:         &ui.Motion{Scale: 0.85, Opacity: 0},
-						ExitDuration: 120 * time.Millisecond,
-					})
-				if chip.Clicked() {
-					a.removeTag(ph, i)
-				}
-			}
+	a.inspectorSection("标签", func() {
+		tagsMemo := ui.NewMemoFunc(func() []string {
+			_ = a.libRev.Get()
+			return append([]string(nil), ph.Tags...)
+		}, nil)
+		ui.Show(func() bool { return len(tagsMemo.Get()) == 0 }, func() {
+			ui.Text("还没有标签").Style(s.FontSize(11), s.TextColor(tok.textDisabled))
 		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			input := ui.TextInput(c, &a.tagEntry).Placeholder("添加标签").Grow(1).Label("添加标签")
+		ui.Row().Style(s.Wrap(true), s.Gap(4)).Children(func() {
+			ui.For(tagsMemo, func(tag string) string { return tag }, func(tag string) {
+				chip := a.cardChip(tag, true).Style(
+					s.Enter(s.Scale(0.85), s.Opacity(0)),
+					s.Exit(s.Scale(0.85), s.Opacity(0)),
+					ui.Animate(&ui.Transition{
+						Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseInOut},
+						Position:     true,
+						Pose:         true,
+						Opacity:      true,
+						ExitDuration: 120 * time.Millisecond,
+					}),
+				)
+				chip.OnClick(func() {
+					a.removeTagByName(ph, tag)
+				})
+			})
+		})
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			apply := func() {
-				tag := strings.TrimSpace(a.tagEntry)
+				tag := strings.TrimSpace(a.tagEntry.Peek())
 				if tag == "" {
 					return
 				}
@@ -238,76 +294,78 @@ func (a *app) inspectorPhoto(c *ui.Context, ph *Photo) {
 					ph.Tags = append(ph.Tags, tag)
 				}
 				a.lib.LearnTag(tag)
-				a.tagEntry = ""
-				a.save()
+				a.tagEntry.Set("")
 				a.viewKey = ""
+				a.save()
 				if a.set.WriteMetadata {
 					go writeMetadata(ph.Path, ph.Caption, ph.Tags, ph.Stars)
 				}
 			}
-			if input.Submitted() {
-				apply()
-			}
-			if a.iconButton(c, icons.plus, "添加标签", false).Clicked() {
-				apply()
-			}
+			ui.TextInput(a.tagEntry).Placeholder("添加标签").OnSubmit(apply).Style(s.Grow(1)).Label("添加标签")
+			a.iconButton(icons.plus, "添加标签", nil).OnClick(apply)
 		})
 	})
 
-	a.inspectorSection(c, "所属相册", func() {
-		albums := a.library().albums
-		if len(albums) == 0 {
-			ui.Text(c, "还没有相册").FontSize(11).TextColor(p.textDisabled)
-		} else {
-			ui.Row(c).Gap(6).Children(func() {
-				names := make([]string, 0, len(albums))
-				for _, al := range albums {
-					names = append(names, al.name)
-				}
-				if a.albumPick == "" {
-					a.albumPick = names[0]
-				}
-				if ui.Select(c, &a.albumPick, names).Grow(1).Label("相册").Changed() {
-					// A choice is only made when the button is used.
-				}
-				if a.actionButton(c, "加入", icons.plus).Clicked() {
-					for _, al := range albums {
-						if al.name == a.albumPick {
+	a.inspectorSection("所属相册", func() {
+		albumsMemo := ui.NewMemoFunc(func() []albumRow {
+			_ = a.libRev.Get()
+			return a.library().albums
+		}, nil)
+		albumNamesMemo := ui.NewMemoFunc(func() []string {
+			albums := albumsMemo.Get()
+			names := make([]string, 0, len(albums))
+			for _, al := range albums {
+				names = append(names, al.name)
+			}
+			return names
+		}, nil)
+		ui.Watch(func() int { return len(albumsMemo.Get()) }, func(n, _ int) {
+			if n > 0 && a.albumPick.Peek() == "" {
+				a.albumPick.Set(albumsMemo.Peek()[0].name)
+			}
+		})
+		ui.Show(func() bool { return len(albumsMemo.Get()) == 0 }, func() {
+			ui.Text("还没有相册").Style(s.FontSize(11), s.TextColor(tok.textDisabled))
+		}, func() {
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				ui.Select(a.albumPick, albumNamesMemo).Style(s.Grow(1)).Label("相册")
+				a.actionButton("加入", icons.plus).OnClick(func() {
+					pick := a.albumPick.Peek()
+					for _, al := range albumsMemo.Peek() {
+						if al.name == pick {
 							a.lib.AddToAlbum(al.id, []*Photo{ph})
-							a.save()
 							a.viewKey = ""
-							a.status = "已加入相册「" + al.name + "」"
+							a.save()
+							a.status.Set("已加入相册「" + al.name + "」")
 						}
 					}
-				}
+				})
 			})
-		}
+		})
 	})
 
-	a.inspectorSection(c, "操作", func() {
-		ui.Row(c).Wrap().Gap(6).Children(func() {
-			if a.actionButton(c, "大图查看", icons.expand).Clicked() {
+	a.inspectorSection("操作", func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+			a.actionButton("大图查看", icons.expand).OnClick(func() {
 				a.openViewer(ph.Path)
-			}
-			if a.actionButton(c, "编辑", icons.sliders).Clicked() {
+			})
+			a.actionButton("编辑", icons.sliders).OnClick(func() {
 				a.openPhoto(ph.Path)
 				a.openEditPanel(ph)
-			}
-			expBtn := a.actionButton(c, "导出", icons.download)
-			if expBtn.Clicked() {
+			})
+			expBtn := a.actionButton("导出", icons.download)
+			expBtn.OnClick(func() {
 				a.setModalOrigin(expBtn, false)
-				a.sel.Clear()
-				a.sel.Add(ph.Path)
+				a.sel.Replace(ph.Path)
 				a.openExport()
-			}
-			if a.actionButton(c, "在 Finder 中显示", icons.folder).Clicked() {
+			})
+			a.actionButton("在 Finder 中显示", icons.folder).OnClick(func() {
 				revealInFinder(ph.Path)
-			}
-			if a.actionButton(c, "移出库", icons.trash).Clicked() {
-				a.sel.Clear()
-				a.sel.Add(ph.Path)
+			})
+			a.actionButton("移出库", icons.trash).OnClick(func() {
+				a.sel.Replace(ph.Path)
 				a.forgetSelected()
-			}
+			})
 		})
 	})
 }
@@ -326,101 +384,140 @@ func (a *app) albumNames(ph *Photo) string {
 	return strings.Join(names, "、")
 }
 
-// removeTag takes one tag off a photo. A tag view lists photos by their
-// tags, so the one that lost this tag leaves the list at once.
+// removeTag takes one tag off a photo by index.
 func (a *app) removeTag(ph *Photo, i int) {
 	if i < 0 || i >= len(ph.Tags) {
 		return
 	}
 	ph.Tags = append(ph.Tags[:i:i], ph.Tags[i+1:]...)
-	a.save()
 	a.viewKey = ""
+	a.save()
+}
+
+// removeTagByName removes the first occurrence of tag from ph.
+func (a *app) removeTagByName(ph *Photo, tag string) {
+	for i, t := range ph.Tags {
+		if t == tag {
+			a.removeTag(ph, i)
+			return
+		}
+	}
 }
 
 // inspectorMany is the inspector for a choice of several photos.
-func (a *app) inspectorMany(c *ui.Context, chosen []*Photo) {
-	p := a.paletteNow()
-	first := chosen[0]
-	ui.Box(c).FillWidth().AspectRatio(4.0 / 3.0).Radius(4).Clip().Background(p.imageMat).
-		Transition(ui.ElementTransition{
-			Match:        inspectorPreviewMatch{},
-			Duration:     240 * time.Millisecond,
-			Ease:         motionEase,
-			ScaleContent: true,
-		}).
-		Children(func() {
-			if bmp, ready := a.thumbs.Bitmap(first.Path, first.ModUnix, 480, first.Edit); ready {
-				ui.Image(c, bmp).Fit(ui.Cover).Fill()
-			}
-		})
-	favorites := 0
-	for _, ph := range chosen {
-		if ph.Favorite {
-			favorites++
+func (a *app) inspectorMany() {
+	chosenMemo := ui.NewMemoFunc(func() []*Photo {
+		_ = a.libRev.Get()
+		return a.selectedReactive()
+	}, nil)
+
+	bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+		_ = a.thumbRev.Get()
+		chosen := chosenMemo.Get()
+		if len(chosen) == 0 {
+			return nil
 		}
-	}
-	ui.Column(c).PaddingY(10).Gap(2).Children(func() {
-		ui.Textf(c, "%d 张照片", len(chosen)).FontSize(20).Bold()
-		ui.Textf(c, "已选 %d 张收藏 · 可一起打星、加标签或加入相册", favorites).
-			FontSize(12).TextColor(p.textSecondary).Wrap()
+		first := chosen[0]
+		b, _ := a.thumbs.Bitmap(first.Path, first.ModUnix, 480, first.Edit)
+		return b
+	}, func(x, y *ui.Bitmap) bool { return x == y })
+
+	ui.Box().Style(
+		s.Width(s.Fill), s.AspectRatio(4.0/3.0), s.Radius(4), s.Overflow(s.Clip), s.Background(tok.imageMat),
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: 240 * time.Millisecond, Ease: motionEase},
+			Position:     true,
+			Size:         true,
+			Colors:       true,
+			Shadow:       true,
+			Match:        inspectorPreviewMatch{},
+			ScaleContent: true,
+		}),
+	).Children(func() {
+		ui.Show(func() bool { return bmpMemo.Get() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
 	})
 
-	a.inspectorSection(c, "批量操作", func() {
-		ui.Row(c).Gap(6).Wrap().Children(func() {
-			if a.chip(c, "★ 打星", false).Clicked() {
+	ui.Column().Style(s.Padding(10, 0, 10, 0), s.Gap(2)).Children(func() {
+		ui.Text(func() string {
+			return fmt.Sprintf("%d 张照片", len(chosenMemo.Get()))
+		}).Style(s.FontSize(20), s.FontWeight(s.Bold))
+		ui.Text(func() string {
+			favorites := 0
+			for _, ph := range chosenMemo.Get() {
+				if ph.Favorite {
+					favorites++
+				}
+			}
+			return fmt.Sprintf("已选 %d 张收藏 · 可一起打星、加标签或加入相册", favorites)
+		}).Style(s.FontSize(12), s.TextColor(tok.textSecondary))
+	})
+
+	a.inspectorSection("批量操作", func() {
+		ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+			a.chip("★ 打星", nil).OnClick(func() {
 				a.starSelection(1)
-			}
-			if a.chip(c, "收藏", false).Clicked() {
-				a.toggleFavoriteCurrent(c)
-			}
-			tagBtn := a.chip(c, "标签…", false)
-			if tagBtn.Clicked() {
+			})
+			a.chip("收藏", nil).OnClick(func() {
+				a.toggleFavoriteCurrent()
+			})
+			tagBtn := a.chip("标签…", nil)
+			tagBtn.OnClick(func() {
 				a.setModalOrigin(tagBtn, false)
-				a.tagOpen = true
-			}
-			albumBtn := a.chip(c, "加入相册…", false)
-			if albumBtn.Clicked() {
+				a.tagOpen.Set(true)
+			})
+			albumBtn := a.chip("加入相册…", nil)
+			albumBtn.OnClick(func() {
 				a.setModalOrigin(albumBtn, false)
-				a.albumOpen = true
-			}
-			if strings.HasPrefix(a.nav, "album:") {
-				if a.chip(c, "从当前相册移出", false).Clicked() {
-					a.removeFromAlbum(strings.TrimPrefix(a.nav, "album:"))
-				}
-			}
-			if a.chip(c, "取消选择", false).Clicked() {
+				a.albumOpen.Set(true)
+			})
+			ui.Show(func() bool { return strings.HasPrefix(a.nav.Get(), "album:") }, func() {
+				a.chip("从当前相册移出", nil).OnClick(func() {
+					a.removeFromAlbum(strings.TrimPrefix(a.nav.Peek(), "album:"))
+				})
+			})
+			a.chip("取消选择", nil).OnClick(func() {
 				a.sel.Clear()
-			}
+			})
 		})
 	})
 
-	a.inspectorSection(c, "选中的照片", func() {
-		ui.Row(c).Wrap().Gap(4).Children(func() {
-			for i, ph := range chosen {
-				if i >= 8 {
-					ui.Textf(c, "+%d", len(chosen)-8).FontSize(11).TextColor(p.textSecondary)
-					break
-				}
-				ui.Text(c, ph.Name).FontSize(11).TextColor(p.textPrimary).
-					Padding(4, 8).Radius(4).Border(1, p.borderSubtle).Background(p.elevated).
-					MaxWidth(150).SingleLine()
+	a.inspectorSection("选中的照片", func() {
+		headMemo := ui.NewMemoFunc(func() []*Photo {
+			chosen := chosenMemo.Get()
+			if len(chosen) > 8 {
+				return chosen[:8]
 			}
+			return chosen
+		}, nil)
+		ui.Row().Style(s.Wrap(true), s.Gap(4)).Children(func() {
+			ui.For(headMemo, func(ph *Photo) string { return ph.Path }, func(ph *Photo) {
+				ui.Text(ph.Name).Style(
+					s.FontSize(11), s.TextColor(tok.textPrimary), s.Padding(4, 8), s.Radius(4),
+					s.BorderWidth(1), s.BorderColor(tok.borderSubtle), s.Background(tok.elevated),
+					s.MaxWidth(150), s.SingleLine(true),
+				)
+			})
+			ui.Show(func() bool { return len(chosenMemo.Get()) > 8 }, func() {
+				ui.Text(func() string { return fmt.Sprintf("+%d", len(chosenMemo.Get())-8) }).Style(s.FontSize(11), s.TextColor(tok.textSecondary))
+			})
 		})
 	})
 
-	a.inspectorSection(c, "操作", func() {
-		ui.Row(c).Wrap().Gap(6).Children(func() {
-			expBtn := a.actionButton(c, "导出", icons.download)
-			if expBtn.Clicked() {
+	a.inspectorSection("操作", func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+			expBtn := a.actionButton("导出", icons.download)
+			expBtn.OnClick(func() {
 				a.setModalOrigin(expBtn, false)
 				a.openExport()
-			}
-			if a.actionButton(c, "写入元数据", icons.tag).Clicked() {
+			})
+			a.actionButton("写入元数据", icons.tag).OnClick(func() {
 				a.writeMetadataForSelection()
-			}
-			if a.actionButton(c, "移出库", icons.trash).Clicked() {
+			})
+			a.actionButton("移出库", icons.trash).OnClick(func() {
 				a.forgetSelected()
-			}
+			})
 		})
 	})
 }

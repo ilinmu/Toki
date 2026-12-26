@@ -6,30 +6,24 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
-
-// The viewer shows one photo over a dark stage: the chrome above and below it,
-// the picture fitted and zoomed with the wheel around the pointer, and the
-// filmstrip of the photos either side. Its state lives on app: lightbox,
-// lightZoom, lightX, lightY.
 
 // The viewer keeps its neutral dark stage in both appearances, so a photo is
 // seen against the same black and its chrome stays out of the way.
 var (
-	viewerText     = ui.RGBA(238, 241, 246, 0.95)
-	viewerMuted    = ui.RGBA(238, 241, 246, 0.62)
-	viewerDisabled = ui.RGBA(238, 241, 246, 0.32)
-	viewerBgColor  = ui.RGB(12, 12, 12)
-	viewerChromeC  = ui.RGB(23, 23, 23)
-	viewerLineC    = ui.RGB(42, 42, 42)
-	viewerRatingC  = ui.RGB(241, 178, 74)
-	viewerLoveC    = ui.RGB(242, 122, 155)
+	viewerText     = s.RGBA(238, 241, 246, 0.95)
+	viewerMuted    = s.RGBA(238, 241, 246, 0.62)
+	viewerDisabled = s.RGBA(238, 241, 246, 0.32)
+	viewerBgColor  = s.RGB(12, 12, 12)
+	viewerChromeC  = s.RGB(23, 23, 23)
+	viewerLineC    = s.RGB(42, 42, 42)
+	viewerRatingC  = s.RGB(241, 178, 74)
+	viewerLoveC    = s.RGB(242, 122, 155)
 )
 
-// openViewer shows a photo over the window's stage, full screen. A photo of
-// the library is walked among the library's photos; a file opened from the
-// file manager among the images of its folder.
+// openViewer shows a photo over the window's stage, full screen.
 func (a *app) openViewer(path string) {
 	a.openViewerFrom(path, false)
 }
@@ -46,16 +40,17 @@ func (a *app) openViewerFrom(path string, keyboard bool) {
 	var src ui.Rect
 	if a.lightHero.active && a.lightHero.closing && a.lightHero.curRect.W > 0 {
 		src = a.lightHero.curRect
-	} else if r, ok := a.photoRects[path]; ok && r.W > 0 {
+	} else if r, ok := a.photoRect(path); ok {
 		src = r
 	}
-	a.lightbox = true
-	a.slideshow = false
+	a.lightbox.Set(true)
+	a.slideshow.Set(false)
 	a.lightDragging = false
 	a.lightMoved = false
 	a.viewerStep = viewerStepAnim{}
 	if a.hasRendered && src.W > 0 && src.H > 0 {
-		a.lightHero.startOpen(path, src, 4, 0, keyboard)
+		a.lightHero.startOpen(path, src, 4, 0, keyboard, a.now())
+		a.kickAnim()
 	} else {
 		a.lightHero.active = false
 	}
@@ -63,10 +58,8 @@ func (a *app) openViewerFrom(path string, keyboard bool) {
 
 // showInViewer shows one photo of the ones being browsed, fitted and unzoomed.
 func (a *app) showInViewer(p *Photo) {
-	a.current = p.Path
+	a.current.Set(p.Path)
 	if a.externalFor != "" {
-		// A one-off photo that joined the library is read from the library, so
-		// its stars and its edit are the ones that count.
 		if a.lib.Get(p.Path) != nil {
 			a.external = nil
 		} else {
@@ -82,489 +75,702 @@ func (a *app) showInViewer(p *Photo) {
 	a.wheelDelta = 0
 	a.draftFor = ""
 	a.filmReveal = true
+	a.bumpLight()
 }
 
-// openLightbox shows a photo over the window's mask, and takes the window
-// full screen to give it the whole display.
 func (a *app) openLightbox(path string) { a.openViewer(path) }
 
-// closeLightbox leaves the lightbox, and full screen with it when the
-// lightbox asked for it. The folder a file was opened from is left with the
-// lightbox, unless its photo joined the library by being favorited.
 func (a *app) closeLightbox() {
 	a.closeLightboxInput(false)
 }
 
 func (a *app) closeLightboxInput(keyboard bool) {
-	closingPath := a.current
+	closingPath := a.current.Peek()
 	startRect := a.lightDispRect
 	if a.lightHero.active && !a.lightHero.closing && a.lightHero.curRect.W > 0 {
 		startRect = a.lightHero.curRect
 	}
 
-	a.lightbox = false
+	a.lightbox.Set(false)
 	a.lightZoom = 1
 	a.lightZoomShown = 1
 	a.lightX, a.lightY = 0, 0
 	a.lightXShown, a.lightYShown = 0, 0
 	a.lightAnimating = false
-	a.slideshow = false
+	a.slideshow.Set(false)
 	a.wheelDelta = 0
 	a.filmReveal = false
 	a.viewerStep = viewerStepAnim{}
 	if a.externalFor != "" {
-		if a.lib.Get(a.current) == nil {
-			a.current = ""
+		if a.lib.Get(a.current.Peek()) == nil {
+			a.current.Set("")
 		}
 		a.leaveOneOff()
 	}
 	if a.hasRendered && startRect.W > 0 && startRect.H > 0 && closingPath != "" {
-		a.lightHero.startClose(closingPath, startRect, 0, 4, keyboard)
+		a.lightHero.startClose(closingPath, startRect, 0, 4, keyboard, a.now())
+		a.kickAnim()
 	} else {
 		a.lightHero.active = false
 	}
+	a.bumpLight()
 }
 
-// viewerShortcuts handles the keys that work while a photo shows over the
-// stage.
-func (a *app) viewerShortcuts(c *ui.Context) {
-	if c.Shortcut(0, ui.KeyEscape) {
+// viewerShortcuts handles the keys that work while a photo shows over the stage.
+func (a *app) viewerShortcuts() {
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.closeLightboxInput(true)
-	}
-	if c.Shortcut(0, ui.KeyLeft) {
+	})
+	ui.Shortcut(0, ui.KeyLeft, func() {
 		a.stepInput(-1, true)
-	}
-	if c.Shortcut(0, ui.KeyRight) {
+	})
+	ui.Shortcut(0, ui.KeyRight, func() {
 		a.stepInput(1, true)
-	}
-	if c.Shortcut(0, ui.KeySpace) {
-		if a.slideshow {
-			a.slideshowPaused = !a.slideshowPaused
+	})
+	ui.Shortcut(0, ui.KeySpace, func() {
+		if a.slideshow.Peek() {
+			a.slideshowPaused.Set(!a.slideshowPaused.Peek())
 		} else {
 			a.stepInput(1, true)
 		}
-	}
-	if c.Shortcut(0, ui.Key0) {
-		a.resetZoom(c)
-	}
-	if c.Shortcut(ui.Shift, ui.Key1) {
-		a.resetZoom(c)
-	}
-	if c.Shortcut(0, ui.KeyF) {
+	})
+	ui.Shortcut(0, ui.Key0, func() {
+		a.resetZoom()
+	})
+	ui.Shortcut(ui.Shift, ui.Key1, func() {
+		a.resetZoom()
+	})
+	ui.Shortcut(0, ui.KeyF, func() {
 		if p := a.shownPhoto(); p != nil {
 			a.setFavorite(p, !p.Favorite)
-			a.save()
 			a.viewKey = ""
+			a.save()
 			if p.Favorite {
-				a.celebrateHere(c, ui.Element{})
+				a.celebrateHere(ui.Element{})
 			}
 		}
-	}
-	if c.Shortcut(0, ui.KeyP) {
-		a.slideshow = !a.slideshow
-		a.slideshowPaused = false
-	}
+	})
+	ui.Shortcut(0, ui.KeyP, func() {
+		a.slideshow.Set(!a.slideshow.Peek())
+		a.slideshowPaused.Set(false)
+	})
 	for n := 1; n <= 5; n++ {
 		n := n
 		key := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5}[n-1]
-		if c.Shortcut(0, key) {
+		ui.Shortcut(0, key, func() {
 			if p := a.shownPhoto(); p != nil {
 				if p.Stars == n {
-					p.Stars = 0
+					a.setStars(p, 0)
 				} else {
-					p.Stars = n
+					a.setStars(p, n)
 				}
-				a.save()
 			}
-		}
+		})
 	}
 }
 
-// viewViewer builds the stage, the chrome above and below it and the
-// filmstrip.
-func (a *app) viewViewer(c *ui.Context) {
-	p := a.shownPhoto()
-	if p == nil {
-		a.lightbox = false
-		return
-	}
-	a.runSlideshow(c, p)
-	w, h := c.Size()
-	const barTop, barBottom float32 = 48, 112
-	areaW := w - 2*48 - 32
-	areaH := h - barTop - barBottom - 32
+type slideshowState struct {
+	lightbox bool
+	running  bool
+	paused   bool
+}
 
-	heroRaw, heroEased, heroActive := float32(1), float32(1), false
-	if a.lightHero.active && !a.lightHero.closing {
-		r, e, done := a.lightHero.progress(c)
-		heroRaw, heroEased, heroActive = r, e, !done
-	}
-	stepRaw, stepEased, stepActive := float32(1), float32(1), false
-	if a.viewerStep.active {
-		r, e, done := a.viewerStep.progress(c)
-		stepRaw, stepEased, stepActive = r, e, !done
-	}
-
-	bgCol := viewerBgColor
-	chromeOp := float32(1)
-	if heroActive {
-		if reducedMotion(c) {
-			bgCol = viewerBgColor.Alpha(heroRaw)
-			chromeOp = heroRaw
-		} else {
-			bgCol = viewerBgColor.Alpha(clamp01f(heroRaw / 0.45))
-			chromeOp = fadeInLate(heroRaw)
+// setupSlideshow manages the 3-second slideshow timer reactively.
+func (a *app) setupSlideshow() {
+	c := ui.Current()
+	var schedule func()
+	schedule = func() {
+		if a.slideCancel != nil {
+			a.slideCancel()
+			a.slideCancel = nil
 		}
+		if !a.lightbox.Peek() || !a.slideshow.Peek() || a.slideshowPaused.Peek() {
+			return
+		}
+		a.slideCancel = c.After(3*time.Second, func() {
+			a.slideCancel = nil
+			if a.lightbox.Peek() && a.slideshow.Peek() && !a.slideshowPaused.Peek() {
+				a.step(1)
+				schedule()
+			}
+		})
+	}
+	ui.Watch(func() slideshowState {
+		return slideshowState{
+			lightbox: a.lightbox.Get(),
+			running:  a.slideshow.Get(),
+			paused:   a.slideshowPaused.Get(),
+		}
+	}, func(st, _ slideshowState) {
+		if st.lightbox && st.running && !st.paused {
+			schedule()
+		} else if a.slideCancel != nil {
+			a.slideCancel()
+			a.slideCancel = nil
+		}
+	})
+	ui.OnCleanup(func() {
+		if a.slideCancel != nil {
+			a.slideCancel()
+			a.slideCancel = nil
+		}
+	})
+}
+
+func (a *app) shownPhotoReactive() *Photo {
+	_ = a.current.Get()
+	_ = a.libRev.Get()
+	return a.shownPhoto()
+}
+
+// viewViewer builds the stage, the chrome above and below it and the filmstrip.
+func (a *app) viewViewer() {
+	c := ui.Current()
+	size := c.Size()
+	const barTop, barBottom float32 = 48, 112
+
+	areaDims := func() (float32, float32) {
+		sz := size.Get()
+		return sz.Width - 2*48 - 32, sz.Height - barTop - barBottom - 32
+	}
+	areaDimsPeek := func() (float32, float32) {
+		sz := size.Peek()
+		return sz.Width - 2*48 - 32, sz.Height - barTop - barBottom - 32
 	}
 
-	var heroBmp *ui.Bitmap
-	var heroReady bool
+	chromeOpacity := func() float32 {
+		_ = a.animTick.Get()
+		if !a.lightHero.active || a.lightHero.closing {
+			return 1
+		}
+		if reducedMotion() {
+			return a.lightHero.raw
+		}
+		return fadeInLate(a.lightHero.raw)
+	}
 
-	ui.Column(c).Fill().Background(bgCol).Children(func() {
-		topWrap := ui.Box(c).FillWidth().Opacity(chromeOp)
-		topWrap.Children(func() {
-			a.viewerTop(c, p)
-			ui.Box(c).Height(1).Background(viewerLineC)
+	bgColorFn := func() s.Color {
+		_ = a.animTick.Get()
+		if !a.lightHero.active || a.lightHero.closing {
+			return viewerBgColor
+		}
+		if reducedMotion() {
+			return viewerBgColor.Alpha(a.lightHero.raw)
+		}
+		return viewerBgColor.Alpha(clamp01f(a.lightHero.raw / 0.45))
+	}
+
+	// Reactive bitmap of the currently shown photo.
+	bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+		_ = a.thumbRev.Get()
+		_ = a.lightTick.Get()
+		_ = a.draftRev.Get()
+		_ = a.libRev.Get()
+		p := a.shownPhotoReactive()
+		if p == nil {
+			return nil
+		}
+		areaW, areaH := areaDims()
+		if a.lightHero.active && !a.lightHero.closing {
+			b, _ := a.heroBitmap(p, previewFor(areaW, areaH, 1))
+			return b
+		}
+		b, _ := a.lightboxBitmap(p, areaW, areaH)
+		return b
+	}, func(x, y *ui.Bitmap) bool { return x == y })
+
+	// Compute displayed rectangle and clamped pan on any zoom/pan/size/bitmap change.
+	type stageGeom struct {
+		dispW, dispH float32
+		px, py       float64
+		areaBoxH     float32
+	}
+	geomMemo := ui.NewMemo(func() stageGeom {
+		_ = a.animTick.Get()
+		_ = a.lightTick.Get()
+		bmp := bmpMemo.Get()
+		sz := size.Get()
+		areaW := sz.Width - 2*48 - 32
+		areaH := sz.Height - barTop - barBottom - 32
+		areaBoxH := sz.Height - barTop - 1 - barBottom - 1
+		if bmp == nil {
+			return stageGeom{areaBoxH: areaBoxH}
+		}
+		bw, bh := bmp.Size()
+		zoom := a.lightZoomShown
+		if zoom <= 0 {
+			zoom = a.lightZoom
+		}
+		dispW, dispH := lightboxFit(bw, bh, areaW, areaH, zoom)
+		a.lightDispW, a.lightDispH = dispW, dispH
+		tw, th := lightboxFit(bw, bh, areaW, areaH, a.lightZoom)
+		a.clampPan(tw, th, areaW, areaH)
+		px, py := clampPanXY(a.lightXShown, a.lightYShown, dispW, dispH, areaW, areaH)
+		cx := sz.Width/2 + float32(px)
+		cy := barTop + 1 + areaBoxH/2 + float32(py)
+		a.lightDispRect = ui.Rect{X: cx - dispW/2, Y: cy - dispH/2, W: dispW, H: dispH}
+		return stageGeom{dispW: dispW, dispH: dispH, px: px, py: py, areaBoxH: areaBoxH}
+	})
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bgColorFn)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), ui.LiveOpacity(chromeOpacity)).Children(func() {
+			a.viewerTop()
+			ui.Box().Style(s.Height(1), s.Background(viewerLineC))
 		})
 
-		// The stage: the photo in the middle, an arrow on either side.
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			arrowLeft := ui.Box(c).Opacity(chromeOp)
-			arrowLeft.Children(func() {
-				a.viewerArrow(c, icons.chevronLeft, "‹ 上一张", "上一张 (←)", -1)
+		// Stage: arrows on left and right, picture in middle.
+		ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
+			ui.Box().Style(ui.LiveOpacity(chromeOpacity)).Children(func() {
+				a.viewerArrow(icons.chevronLeft, "‹ 上一张", "上一张 (←)", -1)
 			})
-			area := ui.Box(c).Grow(1).Fill().Clip()
-			area.HandleInput(func(ev ui.InputEvent) bool {
-				if !a.lightboxInput(ev, areaW, areaH) {
-					return false
-				}
-				c.Invalidate()
-				return true
+
+			area := ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+			area.OnPinch(func(ev ui.Pinch) {
+				areaW, areaH := areaDimsPeek()
+				a.zoomAround(float64(ev.Scale), ev.X, ev.Y, areaW, areaH)
 			})
+			area.OnScroll(func(ev ui.ScrollEvent) bool {
+				areaW, areaH := areaDimsPeek()
+				return a.lightboxScroll(ev, areaW, areaH)
+			})
+			area.OnPointer(func(ev ui.PointerEvent) {
+				areaW, areaH := areaDimsPeek()
+				a.lightboxPointer(ev, areaW, areaH)
+			})
+
 			area.Children(func() {
-				a.animateZoom(c)
-				var bmp *ui.Bitmap
-				var ready bool
-				if heroActive {
-					bmp, ready = a.heroBitmap(c, p, previewFor(areaW, areaH, 1))
-				} else {
-					bmp, ready = a.lightboxBitmap(c, p, areaW, areaH)
-				}
-				heroBmp, heroReady = bmp, ready
-				if !ready {
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Text(c, "载入中…").FontSize(12).TextColor(viewerMuted)
+				ui.Show(func() bool { return bmpMemo.Get() == nil }, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("载入中…").Style(s.FontSize(12), s.TextColor(viewerMuted))
 					})
-					return
-				}
-				bw, bh := bmp.Size()
-				zoom := a.lightZoomShown
-				if zoom <= 0 {
-					zoom = a.lightZoom
-				}
-				dispW, dispH := lightboxFit(bw, bh, areaW, areaH, zoom)
-				a.lightDispW, a.lightDispH = dispW, dispH
-				// Keep the target itself inside the photo's bounds, and draw the
-				// eased pan inside the bounds of the eased size too.
-				tw, th := lightboxFit(bw, bh, areaW, areaH, a.lightZoom)
-				a.clampPan(tw, th, areaW, areaH)
-				px, py := clampPanXY(a.lightXShown, a.lightYShown, dispW, dispH, areaW, areaH)
-
-				areaBoxH := h - barTop - 1 - barBottom - 1
-				cx := w/2 + float32(px)
-				cy := barTop + 1 + areaBoxH/2 + float32(py)
-				a.lightDispRect = ui.Rect{X: cx - dispW/2, Y: cy - dispH/2, W: dispW, H: dispH}
-
-				if heroActive && !reducedMotion(c) {
-					return
-				}
-
-				ui.Box(c).Fill().Center().Children(func() {
-					if stepActive && a.viewerStep.prevPath != "" && a.viewerStep.prevPath != p.Path {
-						if prev := a.photoByPath(a.viewerStep.prevPath); prev != nil {
-							if prevBmp, ok := a.photoBitmap(c, prev, previewFor(areaW, areaH, 1)); ok {
+				}, func() {
+					ui.Show(func() bool {
+						_ = a.animTick.Get()
+						return !(a.lightHero.active && !a.lightHero.closing && !reducedMotion())
+					}, func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							// Outgoing step ghost.
+							ui.Show(func() bool {
+								_ = a.animTick.Get()
+								cur := a.current.Get()
+								return a.viewerStep.active && a.viewerStep.prevPath != "" && a.viewerStep.prevPath != cur
+							}, func() {
+								prev := a.photoByPath(a.viewerStep.prevPath)
+								if prev == nil {
+									return
+								}
+								areaW, areaH := areaDimsPeek()
+								prevBmp, ok := a.photoBitmap(prev, previewFor(areaW, areaH, 1))
+								if !ok || prevBmp == nil {
+									return
+								}
 								pw, ph := prevBmp.Size()
 								pdw, pdh := lightboxFit(pw, ph, areaW, areaH, 1)
-								outOp := fadeOutEarly(stepRaw)
-								outDX := float32(-a.viewerStep.dir) * 32 * stepEased
-								if reducedMotion(c) {
-									outOp = 1 - stepRaw
-									outDX = 0
-								}
-								if outOp > 0.01 {
-									ui.Image(c, prevBmp).Absolute().
-										Left((w-96-pdw)/2).Top((areaBoxH-pdh)/2).
-										Size(pdw, pdh).Translate(outDX, 0).Opacity(outOp).
-										IgnoreInput(true).AccessHidden(true)
-								}
-							}
-						}
-					}
+								sz := size.Peek()
+								areaBoxH := sz.Height - barTop - 1 - barBottom - 1
+								ui.Image(prevBmp).Style(
+									s.Position(s.Absolute),
+									s.Left((sz.Width-96-pdw)/2), s.Top((areaBoxH-pdh)/2),
+									s.Width(pdw), s.Height(pdh),
+									ui.LiveOpacity(func() float32 {
+										_ = a.animTick.Get()
+										if reducedMotion() {
+											return 1 - a.viewerStep.raw
+										}
+										return fadeOutEarly(a.viewerStep.raw)
+									}),
+									ui.LivePose(func() s.Transform {
+										_ = a.animTick.Get()
+										if reducedMotion() {
+											return s.Transform{}
+										}
+										return s.Transform{X: float32(-a.viewerStep.dir) * 32 * a.viewerStep.eased}
+									}),
+								).IgnoreInput(true).AccessHidden(true)
+							})
 
-					img := ui.Image(c, bmp).Size(dispW, dispH).Translate(float32(px), float32(py))
-					if heroActive {
-						img = img.Opacity(heroRaw)
-					} else if stepActive {
-						inOp := clamp01f(stepRaw / 0.65)
-						inDX := float32(a.viewerStep.dir) * 32 * (1 - stepEased)
-						if reducedMotion(c) {
-							inOp = stepRaw
-							inDX = 0
-						}
-						img = img.Translate(inDX, 0).Opacity(inOp)
-					}
-					_ = img
+							// Active stage image.
+							ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Style(
+								s.Width(func() s.Length { return s.Px(geomMemo.Get().dispW) }),
+								s.Height(func() s.Length { return s.Px(geomMemo.Get().dispH) }),
+								ui.LivePose(func() s.Transform {
+									_ = a.animTick.Get()
+									g := geomMemo.Get()
+									dx := float32(g.px)
+									if a.viewerStep.active && !reducedMotion() {
+										dx += float32(a.viewerStep.dir) * 32 * (1 - a.viewerStep.eased)
+									}
+									return s.Transform{X: dx, Y: float32(g.py)}
+								}),
+								ui.LiveOpacity(func() float32 {
+									_ = a.animTick.Get()
+									if a.lightHero.active && !a.lightHero.closing {
+										return a.lightHero.raw
+									}
+									if a.viewerStep.active {
+										if reducedMotion() {
+											return a.viewerStep.raw
+										}
+										return clamp01f(a.viewerStep.raw / 0.65)
+									}
+									return 1
+								}),
+							)
+						})
+					})
 				})
 			})
-			arrowRight := ui.Box(c).Opacity(chromeOp)
-			arrowRight.Children(func() {
-				a.viewerArrow(c, icons.chevronRight, "下一张 ›", "下一张 (→)", 1)
+
+			ui.Box().Style(ui.LiveOpacity(chromeOpacity)).Children(func() {
+				a.viewerArrow(icons.chevronRight, "下一张 ›", "下一张 (→)", 1)
 			})
 		})
 
-		footWrap := ui.Box(c).FillWidth().Opacity(chromeOp)
-		footWrap.Children(func() {
-			ui.Box(c).Height(1).Background(viewerLineC)
-			a.viewerFooter(c, p, areaW, areaH)
+		ui.Box().Style(s.Width(s.Fill), ui.LiveOpacity(chromeOpacity)).Children(func() {
+			ui.Box().Style(s.Height(1), s.Background(viewerLineC))
+			a.viewerFooter(areaDimsPeek)
 		})
 	})
 
-	if heroActive && !reducedMotion(c) && heroReady && heroBmp != nil && a.lightDispRect.W > 0 {
-		cur := rectLerp(a.lightHero.fromRect, a.lightDispRect, heroEased)
-		rad := lerp32(a.lightHero.fromRadius, a.lightHero.toRadius, heroEased)
-		a.lightHero.curRect = cur
-		ui.Box(c).Absolute().Left(cur.X).Top(cur.Y).Size(cur.W, cur.H).
-			Radius(rad).Clip().IgnoreInput(true).AccessHidden(true).Children(func() {
-			ui.Image(c, heroBmp).Fit(ui.Cover).Fill()
+	// Opening hero flying overlay.
+	ui.Show(func() bool {
+		_ = a.animTick.Get()
+		_ = geomMemo.Get()
+		return a.lightHero.active && !a.lightHero.closing && !reducedMotion() && bmpMemo.Get() != nil && a.lightDispRect.W > 0
+	}, func() {
+		ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Left(func() s.Length {
+				_ = a.animTick.Get()
+				cur := rectLerp(a.lightHero.fromRect, a.lightDispRect, a.lightHero.eased)
+				a.lightHero.curRect = cur
+				return s.Offset(cur.X)
+			}),
+			s.Top(func() s.Length {
+				_ = a.animTick.Get()
+				cur := rectLerp(a.lightHero.fromRect, a.lightDispRect, a.lightHero.eased)
+				return s.Offset(cur.Y)
+			}),
+			s.Width(func() s.Length {
+				_ = a.animTick.Get()
+				cur := rectLerp(a.lightHero.fromRect, a.lightDispRect, a.lightHero.eased)
+				return s.Px(cur.W)
+			}),
+			s.Height(func() s.Length {
+				_ = a.animTick.Get()
+				cur := rectLerp(a.lightHero.fromRect, a.lightDispRect, a.lightHero.eased)
+				return s.Px(cur.H)
+			}),
+			s.Radius(func() float32 {
+				_ = a.animTick.Get()
+				return lerp32(a.lightHero.fromRadius, a.lightHero.toRadius, a.lightHero.eased)
+			}),
+			s.Overflow(s.Clip),
+		).IgnoreInput(true).AccessHidden(true).Children(func() {
+			ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		})
-	}
+	})
 }
 
 // viewerTop is the bar over the stage: the way out, what is shown, and what
 // can be done with it without leaving.
-func (a *app) viewerTop(c *ui.Context, p *Photo) {
+func (a *app) viewerTop() {
 	// The window keeps its traffic lights over the viewer's top bar, so
 	// leave the room they take before the close button and the file info.
+	c := ui.Current()
 	bar := c.TitleBar()
-	padStart := max(bar.Left+12, float32(16))
-	ui.Row(c).Height(titlebarHeight).PaddingStart(padStart).PaddingEnd(16).
-		Gap(12).AlignItems(ui.Center).
-		Background(viewerChromeC).Children(func() {
-		if a.viewerIconButton(c, icons.x, "关闭 (esc)", false).Clicked() {
+	ui.Row().Style(
+		s.Height(titlebarHeight),
+		s.PaddingStart(func() float32 { return max(bar.Get().Left+12, float32(16)) }),
+		s.PaddingEnd(16), s.Gap(12), s.Align(s.Center),
+		s.Background(viewerChromeC),
+	).Children(func() {
+		a.viewerIconButton(icons.x, "关闭 (esc)", nil).OnClick(func() {
 			a.closeLightbox()
-		}
-		ui.Column(c).Gap(1).Grow(1).Children(func() {
-			ui.Text(c, p.Name).FontSize(13).Bold().TextColor(viewerText).SingleLine()
-			ui.Textf(c, "%s · %d × %d", p.Taken().Format("2006-01-02 15:04"), p.Width, p.Height).
-				FontSize(11).TextColor(viewerMuted).SingleLine()
 		})
-		if a.slideshow {
-			state := "自动放映"
-			if a.slideshowPaused {
-				state = "已暂停"
-			}
-			ui.Text(c, state).FontSize(11).TextColor(viewerMuted)
-		}
-		ui.Text(c, a.lightboxCounter()).FontSize(11).TextColor(viewerMuted).
-			ContentTransition(ui.ContentTransition{Numeric: true, Down: a.viewerStep.dir < 0})
+		ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
+			ui.Text(func() string {
+				if p := a.shownPhotoReactive(); p != nil {
+					return p.Name
+				}
+				return ""
+			}).Style(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(viewerText), s.SingleLine(true))
+			ui.Text(func() string {
+				if p := a.shownPhotoReactive(); p != nil {
+					return fmt.Sprintf("%s · %d × %d", p.Taken().Format("2006-01-02 15:04"), p.Width, p.Height)
+				}
+				return ""
+			}).Style(s.FontSize(11), s.TextColor(viewerMuted), s.SingleLine(true))
+		})
+		ui.Show(a.slideshow, func() {
+			ui.Text(func() string {
+				if a.slideshowPaused.Get() {
+					return "已暂停"
+				}
+				return "自动放映"
+			}).Style(s.FontSize(11), s.TextColor(viewerMuted))
+		})
+		ui.Text(func() string {
+			_ = a.current.Get()
+			_ = a.photosRev.Get()
+			return a.lightboxCounter()
+		}).Style(s.FontSize(11), s.TextColor(viewerMuted)).
+			ContentTransition(ui.ContentTransition{Numeric: true})
 
-		// The rating, the heart and the other tools.
-		ui.Row(c).Gap(0).AlignItems(ui.Center).Children(func() {
+		// Rating stars.
+		ui.Row().Style(s.Gap(0), s.Align(s.Center)).Children(func() {
 			for n := 1; n <= 5; n++ {
 				n := n
-				on := p.Stars >= n
-				ic := icons.star
-				col := viewerDisabled
-				if on {
-					ic, col = icons.starFilled, viewerRatingC
+				isOn := func() bool {
+					p := a.shownPhotoReactive()
+					return p != nil && p.Stars >= n
 				}
-				b := ui.ButtonBase(c).Size(controlCompact, controlCompact).Padding(0).Radius(4).
-					Label(itoa(n) + " 星").Tooltip(itoa(n) + " 星")
-				if b.Hovered() {
-					b = b.Background(ui.RGBA(255, 255, 255, 0.08))
-					if !on {
-						col = viewerMuted
+				b := ui.ButtonBase().Group().Style(
+					s.Width(controlCompact), s.Height(controlCompact), s.Padding(0), s.Radius(4),
+					s.Background(s.Transparent),
+					s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08))),
+				).Label(itoa(n) + " 星").Tooltip(itoa(n) + " 星")
+				b.Children(func() {
+					ui.Icon(func() *ui.SVG {
+						if isOn() {
+							return icons.starFilled
+						}
+						return icons.star
+					}).Style(
+						s.FontSize(16),
+						s.TextColor(func() s.Color {
+							if isOn() {
+								return viewerRatingC
+							}
+							return viewerDisabled
+						}),
+						s.When(func() bool { return !isOn() }, s.GroupHover(s.TextColor(viewerMuted))),
+					)
+				})
+				b.OnClick(func() {
+					if p := a.shownPhoto(); p != nil {
+						if p.Stars == n {
+							a.setStars(p, 0)
+						} else {
+							a.setStars(p, n)
+						}
 					}
+				})
+			}
+		})
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(viewerLineC), s.Margin(0, 4, 0, 4))
+
+		// Favorite heart.
+		heart := a.viewerIconButtonTint(
+			func() *ui.SVG {
+				if p := a.shownPhotoReactive(); p != nil && p.Favorite {
+					return icons.heartFilled
 				}
-				b.Children(func() { glyph(c, ic, 16, col) })
-				if b.Clicked() {
-					if p.Stars == n {
-						a.setStars(p, 0)
-					} else {
-						a.setStars(p, n)
-					}
+				return icons.heart
+			},
+			func() string {
+				fav := false
+				if p := a.shownPhotoReactive(); p != nil {
+					fav = p.Favorite
+				}
+				return favoriteLabel(fav) + " (F)"
+			},
+			func() s.Color {
+				if p := a.shownPhotoReactive(); p != nil && p.Favorite {
+					return viewerLoveC
+				}
+				return viewerMuted
+			},
+		)
+		heart.OnClick(func() {
+			if p := a.shownPhoto(); p != nil {
+				a.setFavorite(p, !p.Favorite)
+				a.viewKey = ""
+				a.save()
+				if p.Favorite {
+					a.celebrateHere(heart)
 				}
 			}
 		})
-		ui.Box(c).Width(1).Height(20).Background(viewerLineC).MarginX(4)
-		heartIcon, heartCol := icons.heart, viewerMuted
-		if p.Favorite {
-			heartIcon, heartCol = icons.heartFilled, viewerLoveC
-		}
-		heart := a.viewerIconButtonTint(c, heartIcon, favoriteLabel(p.Favorite)+" (F)", heartCol)
-		if heart.Clicked() {
-			a.setFavorite(p, !p.Favorite)
-			a.save()
-			a.viewKey = ""
-			if p.Favorite {
-				a.celebrateHere(c, heart)
+
+		a.viewerIconButton(icons.download, "导出", nil).OnClick(func() {
+			if p := a.shownPhoto(); p != nil {
+				if q := a.keepInLibrary(p); q != nil {
+					a.sel.Replace(q.Path)
+					a.openExport()
+				}
 			}
-		}
-		if a.viewerIconButton(c, icons.download, "导出", false).Clicked() {
-			if q := a.keepInLibrary(p); q != nil {
-				a.sel.Clear()
-				a.sel.Add(q.Path)
-				a.openExport()
+		})
+		a.viewerIconButton(icons.sliders, "编辑", nil).OnClick(func() {
+			if p := a.shownPhoto(); p != nil {
+				if q := a.keepInLibrary(p); q != nil {
+					a.closeLightbox()
+					a.openPhoto(q.Path)
+					a.openEditPanel(q)
+				}
 			}
-		}
-		if a.viewerIconButton(c, icons.sliders, "编辑", false).Clicked() {
-			if q := a.keepInLibrary(p); q != nil {
-				a.closeLightbox()
-				a.openPhoto(q.Path)
-				a.openEditPanel(q)
+		})
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(viewerLineC), s.Margin(0, 4, 0, 4))
+
+		playTip := func() string {
+			if a.slideshow.Get() {
+				return "暂停放映 (P)"
 			}
+			return "幻灯片放映 (P)"
 		}
-		ui.Box(c).Width(1).Height(20).Background(viewerLineC).MarginX(4)
-		playIcon := icons.play
-		playTip := "幻灯片放映 (P)"
-		if a.slideshow {
-			playIcon, playTip = icons.pause, "暂停放映 (P)"
-		}
-		if a.viewerIconButton(c, playIcon, playTip, a.slideshow).Clicked() {
-			if !a.slideshow {
-				a.slideshow = true
-				a.slideshowPaused = false
-				a.slideAt = time.Now().Add(3 * time.Second)
+		ui.ButtonBase().Group().Style(
+			s.Width(controlCompact), s.Height(controlCompact), s.Radius(6), s.Padding(0),
+			s.Background(func() s.Color {
+				if a.slideshow.Get() {
+					return s.RGBA(255, 255, 255, 0.12)
+				}
+				return s.Transparent
+			}),
+			s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08))),
+		).Label(playTip).Tooltip(playTip).OnClick(func() {
+			if !a.slideshow.Peek() {
+				a.slideshow.Set(true)
+				a.slideshowPaused.Set(false)
 			} else {
-				a.slideshowPaused = !a.slideshowPaused
+				a.slideshowPaused.Set(!a.slideshowPaused.Peek())
 			}
-		}
+		}).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if a.slideshow.Get() {
+					return icons.pause
+				}
+				return icons.play
+			}).Style(
+				s.FontSize(16),
+				s.TextColor(func() s.Color {
+					if a.slideshow.Get() {
+						return viewerText
+					}
+					return viewerMuted
+				}),
+				s.GroupHover(s.TextColor(viewerText)),
+			)
+		})
 	})
 }
 
-// runSlideshow steps to the next photo while the slideshow runs.
-func (a *app) runSlideshow(c *ui.Context, p *Photo) {
-	if !a.slideshow || a.slideshowPaused {
-		return
-	}
-	now := c.Now()
-	if a.slideAt.IsZero() {
-		a.slideAt = now.Add(3 * time.Second)
-	}
-	if now.After(a.slideAt) {
-		a.step(1)
-		a.slideAt = now.Add(3 * time.Second)
-	}
-	c.After(250 * time.Millisecond)
-}
-
-// viewerArrow is one of the two arrows beside the stage.
-func (a *app) viewerArrow(c *ui.Context, ic *ui.SVG, name, tip string, delta int) {
-	ui.Box(c).Width(48).Shrink(0).Center().Children(func() {
-		b := ui.ButtonBase(c).Size(32, 32).Radius(6).Padding(0).Label(name).Tooltip(tip)
-		if b.Hovered() {
-			b = b.Background(ui.RGBA(255, 255, 255, 0.08))
-		}
-		b.Children(func() { glyph(c, ic, 20, viewerMuted) })
-		if b.Clicked() {
+func (a *app) viewerArrow(ic *ui.SVG, name, tip string, delta int) {
+	ui.Box().Style(s.Width(48), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		b := ui.ButtonBase().Style(
+			s.Width(32), s.Height(32), s.Radius(6), s.Padding(0),
+			s.Background(s.Transparent),
+			s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08))),
+		).Label(name).Tooltip(tip)
+		b.Children(func() { glyph(ic, 20, viewerMuted) })
+		b.OnClick(func() {
 			a.step(delta)
-		}
+		})
 	})
 }
 
-// viewerIconButton is an icon button in the viewer's own colors.
-func (a *app) viewerIconButton(c *ui.Context, ic *ui.SVG, tip string, on bool) ui.Element {
-	col := viewerMuted
-	bg := ui.Transparent
-	if on {
-		bg, col = ui.RGBA(255, 255, 255, 0.12), viewerText
-	}
-	b := ui.ButtonBase(c).Size(controlCompact, controlCompact).Radius(6).Padding(0).
-		Label(tip).Tooltip(tip).Background(bg)
-	if b.Hovered() {
-		b = b.Background(ui.RGBA(255, 255, 255, 0.08))
-		col = viewerText
-	}
-	return b.Children(func() { glyph(c, ic, 16, col) })
+func (a *app) viewerIconButton(ic *ui.SVG, tip string, on func() bool) ui.Element {
+	isOn := func() bool { return on != nil && on() }
+	b := ui.ButtonBase().Group().Style(
+		s.Width(controlCompact), s.Height(controlCompact), s.Radius(6), s.Padding(0),
+		s.Background(func() s.Color {
+			if isOn() {
+				return s.RGBA(255, 255, 255, 0.12)
+			}
+			return s.Transparent
+		}),
+		s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08))),
+	).Label(tip).Tooltip(tip)
+	return b.Children(func() {
+		ui.Icon(ic).Style(
+			s.FontSize(16),
+			s.TextColor(func() s.Color {
+				if isOn() {
+					return viewerText
+				}
+				return viewerMuted
+			}),
+			s.GroupHover(s.TextColor(viewerText)),
+		)
+	})
 }
 
-// viewerIconButtonTint is a viewer button whose icon carries a color.
-func (a *app) viewerIconButtonTint(c *ui.Context, ic *ui.SVG, tip string, col ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Size(controlCompact, controlCompact).Radius(6).Padding(0).
-		Label(tip).Tooltip(tip)
-	if b.Hovered() {
-		b = b.Background(ui.RGBA(255, 255, 255, 0.08))
-	}
-	return b.Children(func() { glyph(c, ic, 16, col) })
+func (a *app) viewerIconButtonTint(ic func() *ui.SVG, tip func() string, col func() s.Color) ui.Element {
+	b := ui.ButtonBase().Style(
+		s.Width(controlCompact), s.Height(controlCompact), s.Radius(6), s.Padding(0),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08))),
+	).Label(tip).Tooltip(tip)
+	return b.Children(func() {
+		ui.Icon(ic).Style(s.FontSize(16), s.TextColor(col))
+	})
 }
 
-// viewerFooter is the bar under the stage: where the photo is from, the
-// filmstrip of the photos either side, and the zoom.
-func (a *app) viewerFooter(c *ui.Context, p *Photo, areaW, areaH float32) {
-	ui.Row(c).Height(112).Padding(0, 16).Gap(16).AlignItems(ui.Center).
-		Background(viewerChromeC).Children(func() {
-		ui.Column(c).Gap(2).Width(200).Shrink(0).Children(func() {
-			title := strings.Join(p.Tags, " · ")
-			if title == "" {
-				title = p.Name
-			}
-			ui.Text(c, title).FontSize(12).TextColor(viewerText).SingleLine()
-			sub := p.Taken().Format("2006 年 1 月 2 日")
-			if !p.Edit.IsZero() {
-				sub += " · 已编辑"
-			}
-			if a.externalFor != "" {
-				if a.lib.Get(p.Path) == nil {
-					sub += " · 库外照片"
-				} else {
-					sub += " · 已加入资料库"
-				}
-			}
-			ui.Text(c, sub).FontSize(11).TextColor(viewerMuted).SingleLine()
-		})
+type filmItem struct {
+	idx  int
+	path string
+}
 
-		// The filmstrip is a virtual row: a spacer gives the scroll container
-		// its width, and only the thumbnails in sight are built. A library of
-		// ten thousand photos no longer creates ten thousand buttons per frame.
-		photos := a.shownPhotos()
-		const filmStep float32 = 72 // 64px thumbnail + 8px gap
-		totalW := float32(len(photos))*filmStep - 8
-		if totalW < 1 {
-			totalW = 64
+// viewerFooter is the bar under the stage: metadata, virtualized filmstrip, and zoom controls.
+func (a *app) viewerFooter(areaDimsPeek func() (float32, float32)) {
+	c := ui.Current()
+	const filmStep float32 = 72
+
+	photosMemo := ui.NewMemoFunc(func() []*Photo {
+		_ = a.photosRev.Get()
+		_ = a.current.Get()
+		return a.shownPhotos()
+	}, nil)
+
+	totalWMemo := ui.NewMemo(func() float32 {
+		w := float32(len(photosMemo.Get()))*filmStep - 8
+		if w < 1 {
+			return 64
 		}
-		viewport := c.Resolve(a.filmScrollRef).Bounds().W
-		if viewport <= 0 {
-			viewport = 800 // the first frame has no committed bounds yet
+		return w
+	})
+
+	// Scroll filmstrip to keep the active photo visible whenever current changes.
+	revealFilm := func(path string) {
+		if path == "" {
+			return
 		}
-		if a.filmReveal {
-			// Every switch of photo brings its thumbnail into the filmstrip, so
-			// stepping through many photos never leaves the one shown behind.
-			if i, ok := a.shownIndex(p.Path); ok {
-				oldX := a.filmScroll.X
-				targetX := filmStripOffset(i, viewport, totalW)
-				a.filmScroll.X = targetX
-				if a.hasRendered && !reducedMotion(c) && !instantMotion(c) && oldX != targetX {
-					a.filmGlideStart = clamp32(oldX-targetX, -72, 72)
-					a.filmGlideAt = c.Now()
-				}
-			}
-			a.filmReveal = false
+		i, ok := a.shownIndex(path)
+		if !ok {
+			return
 		}
-		var filmGlideX float32
-		if a.filmGlideStart != 0 {
-			if reducedMotion(c) || instantMotion(c) {
-				a.filmGlideStart = 0
-			} else {
-				gp := clamp01f(float32(c.Now().Sub(a.filmGlideAt)) / float32(220*time.Millisecond))
-				if gp >= 1 {
-					a.filmGlideStart = 0
-				} else {
-					filmGlideX = a.filmGlideStart * (1 - motionEase(gp))
-					c.AnimationFrame()
-				}
+		viewport := float32(800)
+		if a.filmScrollEl.Valid() {
+			if w := a.filmScrollEl.Bounds().W; w > 0 {
+				viewport = w
 			}
 		}
-		left := a.filmScroll.X
+		totalW := totalWMemo.Peek()
+		oldX := a.filmScroll.X()
+		targetX := filmStripOffset(i, viewport, totalW)
+		a.filmScroll.ScrollTo(targetX, 0)
+		if a.hasRendered && !reducedMotion() && !instantMotion() && oldX != targetX {
+			a.filmGlideStart = clamp32(oldX-targetX, -72, 72)
+			a.filmGlideX = a.filmGlideStart
+			a.filmGlideAt = c.Now()
+			a.kickAnim()
+		}
+		a.filmReveal = false
+	}
+
+	ui.Watch(a.current.Get, func(path, _ string) {
+		revealFilm(path)
+		a.filmPill.sync(path, a.kickAnim)
+	})
+
+	visibleFilmMemo := ui.NewMemoFunc(func() []filmItem {
+		photos := photosMemo.Get()
+		left := a.filmScroll.X()
+		viewport := float32(800)
+		if a.filmScrollEl.Valid() {
+			if w := a.filmScrollEl.Bounds().W; w > 0 {
+				viewport = w
+			}
+		}
 		first := int(left/filmStep) - 1
 		if first < 0 {
 			first = 0
@@ -573,164 +779,299 @@ func (a *app) viewerFooter(c *ui.Context, p *Photo, areaW, areaH float32) {
 		if last > len(photos) {
 			last = len(photos)
 		}
-		ui.ScrollHorizontal(c).Grow(1).TrackScroll(&a.filmScroll).Ref(&a.filmScrollRef).Children(func() {
-			filmBox := ui.Box(c).Width(totalW).Height(74).Ref(&a.filmBoxRef)
-			filmBoxBounds := c.Resolve(a.filmBoxRef).LayoutBounds()
-			filmBox.Children(func() {
-				a.filmPill.sync(c, p.Path)
-				pillDrawn := a.filmPill.willDraw()
+		out := make([]filmItem, 0, max(last-first, 0))
+		for i := first; i < last; i++ {
+			out = append(out, filmItem{idx: i, path: photos[i].Path})
+		}
+		return out
+	}, func(x, y []filmItem) bool {
+		if len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if x[i] != y[i] {
+				return false
+			}
+		}
+		return true
+	})
 
-				for i := first; i < last; i++ {
-					ph := photos[i]
-					active := ph.Path == p.Path
-					slotX := float32(i) * filmStep
-					var thumb ui.Element
-					if active {
-						thumb = ui.ButtonBase(c).Absolute().Left(slotX).Top(0).
-							Size(64, 64).Padding(2).Radius(5).Clip().
-							Background(viewerBgColor).
-							Label(ph.Name).Tooltip(ph.Name)
-						if !pillDrawn {
-							thumb = thumb.Border(2, ui.RGB(255, 255, 255))
-						}
+	pillDrawn := func() bool {
+		_ = a.animTick.Get()
+		return a.filmPill.willDraw()
+	}
+
+	ui.Row().Style(s.Height(112), s.Padding(0, 16), s.Gap(16), s.Align(s.Center), s.Background(viewerChromeC)).Children(func() {
+		ui.Column().Style(s.Gap(2), s.Width(200), s.NoShrink(true)).Children(func() {
+			ui.Text(func() string {
+				p := a.shownPhotoReactive()
+				if p == nil {
+					return ""
+				}
+				if title := strings.Join(p.Tags, " · "); title != "" {
+					return title
+				}
+				return p.Name
+			}).Style(s.FontSize(12), s.TextColor(viewerText), s.SingleLine(true))
+			ui.Text(func() string {
+				p := a.shownPhotoReactive()
+				if p == nil {
+					return ""
+				}
+				sub := p.Taken().Format("2006 年 1 月 2 日")
+				if !p.Edit.IsZero() {
+					sub += " · 已编辑"
+				}
+				if a.externalFor != "" {
+					if a.lib.Get(p.Path) == nil {
+						sub += " · 库外照片"
 					} else {
-						thumb = ui.ButtonBase(c).Absolute().Left(slotX+4).Top(4).
-							Size(56, 56).Padding(0).Radius(4).Clip().
-							Border(1, ui.RGBA(255, 255, 255, 0.14)).Background(ui.RGB(16, 21, 28)).
-							Label(ph.Name).Tooltip(ph.Name)
-						if thumb.Hovered() {
-							thumb = thumb.Opacity(0.85).Border(1, ui.RGBA(255, 255, 255, 0.45))
-						} else {
-							thumb = thumb.Opacity(0.45)
-						}
+						sub += " · 已加入资料库"
 					}
-					thumb.Children(func() {
-						if bmp, ready := a.thumbs.Bitmap(ph.Path, ph.ModUnix, 360, ph.Edit); ready {
-							im := ui.Image(c, bmp).Fit(ui.Cover).Fill().Radius(3)
-							if filmGlideX != 0 {
-								im.Translate(filmGlideX, 0)
+				}
+				return sub
+			}).Style(s.FontSize(11), s.TextColor(viewerMuted), s.SingleLine(true))
+		})
+
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1)).TrackScroll(a.filmScroll).Ref(&a.filmScrollEl).Children(func() {
+			filmBox := ui.Box().Style(
+				s.Width(func() s.Length { return s.Px(totalWMemo.Get()) }),
+				s.Height(74),
+			).Ref(&a.filmBoxEl)
+			a.filmPill.setContainer(filmBox)
+
+			filmBox.Children(func() {
+				ui.For(visibleFilmMemo, func(it filmItem) string { return it.path }, func(it filmItem) {
+					ph := a.photoByPath(it.path)
+					if ph == nil {
+						return
+					}
+					isActive := func() bool { return a.current.Get() == it.path }
+					slotX := func() float32 {
+						if idx, ok := a.shownIndex(it.path); ok {
+							return float32(idx) * filmStep
+						}
+						return float32(it.idx) * filmStep
+					}
+
+					thumb := ui.ButtonBase().Style(
+						s.Position(s.Absolute),
+						s.Left(func() s.Length {
+							if isActive() {
+								return s.Offset(slotX())
 							}
-						}
+							return s.Offset(slotX() + 4)
+						}),
+						s.Top(func() s.Length {
+							if isActive() {
+								return s.Offset(0)
+							}
+							return s.Offset(4)
+						}),
+						s.Width(func() s.Length {
+							if isActive() {
+								return s.Px(64)
+							}
+							return s.Px(56)
+						}),
+						s.Height(func() s.Length {
+							if isActive() {
+								return s.Px(64)
+							}
+							return s.Px(56)
+						}),
+						s.Padding(func() s.Edges {
+							if isActive() {
+								return s.Pad(2)
+							}
+							return s.Pad(0)
+						}),
+						s.Radius(func() float32 {
+							if isActive() {
+								return 5
+							}
+							return 4
+						}),
+						s.Overflow(s.Clip),
+						s.Background(func() s.Color {
+							if isActive() {
+								return viewerBgColor
+							}
+							return s.RGB(16, 21, 28)
+						}),
+						s.BorderWidth(func() float32 {
+							if isActive() {
+								if pillDrawn() {
+									return 0
+								}
+								return 2
+							}
+							return 1
+						}),
+						s.BorderColor(func() s.Color {
+							if isActive() {
+								if pillDrawn() {
+									return s.Transparent
+								}
+								return s.RGB(255, 255, 255)
+							}
+							return s.RGBA(255, 255, 255, 0.14)
+						}),
+						s.Opacity(func() float32 {
+							if isActive() {
+								return 1
+							}
+							return 0.45
+						}),
+						s.When(func() bool { return !isActive() }, s.Hover(s.Opacity(0.85), s.BorderColor(s.RGBA(255, 255, 255, 0.45)))),
+					).Label(ph.Name).Tooltip(ph.Name)
+
+					thumb.Children(func() {
+						bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+							_ = a.thumbRev.Get()
+							_ = a.libRev.Get()
+							b, _ := a.thumbs.Bitmap(ph.Path, ph.ModUnix, 360, ph.Edit)
+							return b
+						}, func(x, y *ui.Bitmap) bool { return x == y })
+						ui.Show(func() bool { return bmpMemo.Get() != nil }, func() {
+							ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(
+								s.Width(s.Fill), s.Height(s.Fill), s.Radius(3),
+								ui.LivePose(func() s.Transform {
+									_ = a.animTick.Get()
+									if a.filmGlideX == 0 {
+										return s.Transform{}
+									}
+									return s.Transform{X: a.filmGlideX}
+								}),
+							)
+						})
 					})
-					if active {
-						ui.Box(c.Key("film-active-dot")).Absolute().Left(slotX+18).Top(68).
-							Size(28, 3).Radius(2).Background(a.paletteNow().accent).
-							IgnoreInput(true).AccessHidden(true)
-					}
-					a.filmPill.record(ph.Path, thumb, filmBoxBounds)
-					if thumb.Clicked() {
-						prevPath := a.current
+
+					a.filmPill.register(it.path, thumb)
+					thumb.OnClick(func() {
+						prevPath := a.current.Peek()
 						dir := 1
-						if oldIdx, ok1 := a.shownIndex(prevPath); ok1 && i < oldIdx {
-							dir = -1
+						if oldIdx, ok1 := a.shownIndex(prevPath); ok1 {
+							if newIdx, ok2 := a.shownIndex(it.path); ok2 && newIdx < oldIdx {
+								dir = -1
+							}
 						}
 						a.showInViewer(ph)
 						if a.hasRendered && prevPath != ph.Path {
-							a.viewerStep.start(prevPath, dir, false)
+							a.viewerStep.start(prevPath, dir, false, a.now())
+							a.kickAnim()
 						}
-					}
-				}
-				a.filmPill.draw(c, ui.Transparent, ui.RGB(255, 255, 255), 2, 5)
+					})
+				})
+
+				// Active photo indicator bar under the active thumbnail.
+				ui.Show(func() bool {
+					_, ok := a.shownIndex(a.current.Get())
+					return ok
+				}, func() {
+					ui.Box().Key("film-active-dot").Style(
+						s.Position(s.Absolute),
+						s.Left(func() s.Length {
+							idx, _ := a.shownIndex(a.current.Get())
+							return s.Offset(float32(idx)*filmStep + 18)
+						}),
+						s.Top(68), s.Width(28), s.Height(3), s.Radius(2),
+						s.Background(tok.accent),
+					).IgnoreInput(true).AccessHidden(true)
+				})
+
+				a.filmPill.view(a.animTick, s.Transparent, s.RGB(255, 255, 255), 2, 5)
 			})
 		})
 
-		ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-			if a.viewerIconButton(c, icons.minus, "缩小", false).Clicked() {
+		ui.Row().Style(s.Gap(4), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			a.viewerIconButton(icons.minus, "缩小", nil).OnClick(func() {
+				areaW, areaH := areaDimsPeek()
 				a.zoomAround(1/1.15, areaW/2, areaH/2, areaW, areaH)
-			}
-			ui.Text(c, fmt.Sprintf("%.0f%%", a.lightZoom*100)).FontSize(11).
-				TextColor(viewerMuted).Width(44).TextAlign(ui.Center)
-			if a.viewerIconButton(c, icons.plus, "放大", false).Clicked() {
+			})
+			ui.Text(func() string {
+				_ = a.lightTick.Get()
+				return fmt.Sprintf("%.0f%%", a.lightZoom*100)
+			}).Style(s.FontSize(11), s.TextColor(viewerMuted), s.Width(44), s.TextAlign(s.Center))
+			a.viewerIconButton(icons.plus, "放大", nil).OnClick(func() {
+				areaW, areaH := areaDimsPeek()
 				a.zoomAround(1.15, areaW/2, areaH/2, areaW, areaH)
-			}
-			fit := ui.ButtonBase(c).Height(controlCompact).Padding(0, 10).Radius(6).
-				Label("适应窗口").Tooltip("滚轮缩放 · 0 复位")
-			fit = fit.Border(1, viewerLineC)
-			if fit.Hovered() {
-				fit = fit.Background(ui.RGBA(255, 255, 255, 0.08))
-			}
-			fit.Children(func() { ui.Text(c, "适应窗口").FontSize(12).TextColor(viewerText) })
-			if fit.Clicked() {
-				a.resetZoom(c)
-			}
+			})
+			fit := ui.ButtonBase().Style(
+				s.Height(controlCompact), s.Padding(0, 10), s.Radius(6),
+				s.BorderWidth(1), s.BorderColor(viewerLineC),
+				s.Background(s.Transparent),
+				s.Hover(s.Background(s.RGBA(255, 255, 255, 0.08))),
+			).Label("适应窗口").Tooltip("滚轮缩放 · 0 复位")
+			fit.Children(func() { ui.Text("适应窗口").Style(s.FontSize(12), s.TextColor(viewerText)) })
+			fit.OnClick(func() {
+				a.resetZoom()
+			})
 		})
 	})
 }
 
-// filmStripOffset is where the filmstrip scrolls to so the thumbnail at i
-// shows, as near the middle of it as the two ends allow.
 func filmStripOffset(i int, viewport, totalW float32) float32 {
 	const filmStep, filmThumb float32 = 72, 64
 	x := float32(i)*filmStep + (filmThumb-viewport)/2
-	if max := totalW - viewport; x > max {
-		x = max
+	if maxX := totalW - viewport; x > maxX {
+		x = maxX
 	}
 	return max(0, x)
 }
 
-// lightboxInput applies one input event of the picture area: the wheel and
-// a pinch zoom around the pointer, a drag pans, and a click on the mask
-// closes the lightbox.
-func (a *app) lightboxInput(ev ui.InputEvent, areaW, areaH float32) bool {
-	switch ev.Kind {
-	case ui.InputZoom:
-		a.zoomAround(float64(ev.Scale), ev.X, ev.Y, areaW, areaH)
-		return true
-	case ui.InputScroll:
-		// A mouse wheel is a notch (non-precise). Some high-resolution mice
-		// report precise pixel deltas, so those are accumulated until one
-		// notch's worth; a touchpad's momentum events are left alone. Ctrl/⌘
-		// with the wheel zooms at once, as viewers usually do.
-		if ev.Momentum {
-			return false
-		}
-		dy := float64(ev.DY)
-		if math.Abs(dy) < 0.1 || math.Abs(float64(ev.DX)) > math.Abs(dy)*1.5 {
-			return false
-		}
-		if !ev.Precise {
-			a.wheelDelta = 0
-			if dy < 0 {
-				a.zoomAround(1.15, ev.X, ev.Y, areaW, areaH)
-			} else {
-				a.zoomAround(1/1.15, ev.X, ev.Y, areaW, areaH)
-			}
-			return true
-		}
-		a.wheelDelta += dy
-		mods := ev.Mods & (ui.Cmd | ui.Ctrl)
-		threshold := 24.0
-		if mods != 0 {
-			threshold = 1
-		}
-		if math.Abs(a.wheelDelta) < threshold {
-			return true
-		}
-		d := a.wheelDelta
+func (a *app) lightboxScroll(ev ui.ScrollEvent, areaW, areaH float32) bool {
+	if ev.Momentum {
+		return false
+	}
+	dy := float64(ev.DY)
+	if math.Abs(dy) < 0.1 || math.Abs(float64(ev.DX)) > math.Abs(dy)*1.5 {
+		return false
+	}
+	if !ev.Precise {
 		a.wheelDelta = 0
-		factor := math.Exp(-d / 120)
-		if factor > 1.35 {
-			factor = 1.35
+		if dy < 0 {
+			a.zoomAround(1.15, ev.X, ev.Y, areaW, areaH)
+		} else {
+			a.zoomAround(1/1.15, ev.X, ev.Y, areaW, areaH)
 		}
-		if factor < 1/1.35 {
-			factor = 1 / 1.35
-		}
-		a.zoomAround(factor, ev.X, ev.Y, areaW, areaH)
 		return true
-	case ui.InputPointerDown:
+	}
+	a.wheelDelta += dy
+	mods := ev.Mods & (ui.Cmd | ui.Ctrl)
+	threshold := 24.0
+	if mods != 0 {
+		threshold = 1
+	}
+	if math.Abs(a.wheelDelta) < threshold {
+		return true
+	}
+	d := a.wheelDelta
+	a.wheelDelta = 0
+	factor := math.Exp(-d / 120)
+	if factor > 1.35 {
+		factor = 1.35
+	}
+	if factor < 1/1.35 {
+		factor = 1 / 1.35
+	}
+	a.zoomAround(factor, ev.X, ev.Y, areaW, areaH)
+	return true
+}
+
+func (a *app) lightboxPointer(ev ui.PointerEvent, areaW, areaH float32) {
+	switch ev.Kind {
+	case ui.PointerPress:
 		if ev.Button != 0 {
-			return false
+			return
 		}
-		// A drag starts where the picture is, not where an easing zoom is
-		// heading.
 		a.settleZoom()
 		a.lightDragging = true
 		a.lightMoved = false
 		a.lightDragX, a.lightDragY = ev.X, ev.Y
-		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if !a.lightDragging {
-			return false
+			return
 		}
 		dx, dy := ev.X-a.lightDragX, ev.Y-a.lightDragY
 		if math.Abs(float64(dx))+math.Abs(float64(dy)) > 2 {
@@ -740,25 +1081,20 @@ func (a *app) lightboxInput(ev ui.InputEvent, areaW, areaH float32) bool {
 		a.lightY += float64(dy)
 		a.lightXShown, a.lightYShown = a.lightX, a.lightY
 		a.lightDragX, a.lightDragY = ev.X, ev.Y
-		return true
-	case ui.InputPointerUp:
+		a.bumpLight()
+	case ui.PointerRelease, ui.PointerCancel:
 		if !a.lightDragging {
-			return false
+			return
 		}
 		a.lightDragging = false
-		if !a.lightMoved && a.lightZoom <= 1 {
-			// A click on the mask, away from the photo, closes it.
+		if ev.Kind == ui.PointerRelease && !a.lightMoved && a.lightZoom <= 1 {
 			if !insidePhoto(ev.X, ev.Y, areaW, areaH, a.lightDispW, a.lightDispH, a.lightX, a.lightY) {
 				a.closeLightbox()
 			}
 		}
-		return true
 	}
-	return false
 }
 
-// zoomAround scales the photo by factor, keeping the point under (x, y) of
-// the picture area where it is, as a photograph's viewer does.
 func (a *app) zoomAround(factor float64, x, y, areaW, areaH float32) {
 	if a.lightZoom <= 0 {
 		a.lightZoom = 1
@@ -774,10 +1110,9 @@ func (a *app) zoomAround(factor float64, x, y, areaW, areaH float32) {
 		return
 	}
 	if !a.lightAnimating {
-		a.lightAnimLast = time.Now()
+		a.lightAnimLast = a.now()
 	}
 	a.lightAnimating = true
-	// The pointer, relative to the middle of the area the photo fills.
 	cx := float64(x) - float64(areaW)/2
 	cy := float64(y) - float64(areaH)/2
 	ratio := z / a.lightZoom
@@ -785,19 +1120,15 @@ func (a *app) zoomAround(factor float64, x, y, areaW, areaH float32) {
 	a.lightY = cy + (a.lightY-cy)*ratio
 	a.lightZoom = z
 	if z <= 1 {
-		// Smaller than the area: there is nothing to pan.
 		a.lightX, a.lightY = 0, 0
 	}
+	a.bumpLight()
+	a.kickAnim()
 }
 
-// lightboxMinZoom is how much smaller than its fit a photo can be shown.
 const lightboxMinZoom = 0.1
-
-// lightboxMaxZoom is how far a photo can be enlarged.
 const lightboxMaxZoom = 8
 
-// lightboxFit is the size a photo takes when it is fitted into an area, at
-// the zoom the lightbox has.
 func lightboxFit(photoW, photoH int, areaW, areaH float32, zoom float64) (float32, float32) {
 	if photoW <= 0 || photoH <= 0 || areaW <= 0 || areaH <= 0 {
 		return 0, 0
@@ -806,8 +1137,6 @@ func lightboxFit(photoW, photoH int, areaW, areaH float32, zoom float64) (float3
 	return float32(float64(photoW) * f * zoom), float32(float64(photoH) * f * zoom)
 }
 
-// clampPan keeps the photo from being dragged off the area: an edge never
-// comes in past the middle of the window.
 func (a *app) clampPan(dispW, dispH float32, areaW, areaH float32) {
 	maxX := float64(max(dispW-areaW, 0)) / 2
 	maxY := float64(max(dispH-areaH, 0)) / 2
@@ -815,14 +1144,12 @@ func (a *app) clampPan(dispW, dispH float32, areaW, areaH float32) {
 	a.lightY = clamp(a.lightY, -maxY, maxY)
 }
 
-// clampPanXY keeps a pan inside the area for a shown size.
 func clampPanXY(x, y float64, dispW, dispH, areaW, areaH float32) (float64, float64) {
 	maxX := float64(max(dispW-areaW, 0)) / 2
 	maxY := float64(max(dispH-areaH, 0)) / 2
 	return clamp(x, -maxX, maxX), clamp(y, -maxY, maxY)
 }
 
-// settleZoom stops an easing zoom where it is, for a drag or a step.
 func (a *app) settleZoom() {
 	if !a.lightAnimating {
 		return
@@ -832,39 +1159,34 @@ func (a *app) settleZoom() {
 	a.lightX, a.lightY = a.lightXShown, a.lightYShown
 }
 
-// resetZoom returns the viewer to 100% fit using the spring (or snaps under ReduceMotion).
-func (a *app) resetZoom(c *ui.Context) {
+func (a *app) resetZoom() {
 	a.lightZoom, a.lightX, a.lightY = 1, 0, 0
-	if reducedMotion(c) || instantMotion(c) {
+	if reducedMotion() || instantMotion() {
 		a.lightZoomShown, a.lightXShown, a.lightYShown = 1, 0, 0
 		a.lightZoomVel, a.lightXVel, a.lightYVel = 0, 0, 0
 		a.lightAnimating = false
+		a.bumpLight()
 		return
 	}
 	if a.lightZoomShown != 1 || a.lightXShown != 0 || a.lightYShown != 0 {
 		a.lightAnimating = true
-		a.lightAnimLast = c.Now()
+		a.lightAnimLast = a.now()
+		a.kickAnim()
 	}
+	a.bumpLight()
 }
 
-// animateZoom springs the shown zoom and pan toward their targets. The
-// spring keeps its velocity between wheel events, so a quick series of
-// notches builds one continuous, elastic motion.
-func (a *app) animateZoom(c *ui.Context) {
-	if reducedMotion(c) || instantMotion(c) {
+func (a *app) stepZoomSpring(now time.Time, instant, reduced bool) (wasActive, stillRunning bool) {
+	if !a.lightAnimating {
+		return false, false
+	}
+	if reduced || instant {
 		a.lightZoomShown = a.lightZoom
 		a.lightXShown, a.lightYShown = a.lightX, a.lightY
 		a.lightZoomVel, a.lightXVel, a.lightYVel = 0, 0, 0
 		a.lightAnimating = false
-		return
+		return true, false
 	}
-	if !a.lightAnimating {
-		a.lightZoomShown = a.lightZoom
-		a.lightXShown, a.lightYShown = a.lightX, a.lightY
-		a.lightZoomVel, a.lightXVel, a.lightYVel = 0, 0, 0
-		return
-	}
-	now := c.Now()
 	dt := now.Sub(a.lightAnimLast).Seconds()
 	a.lightAnimLast = now
 	z, zv := springStep(a.lightZoomShown, a.lightZoom, a.lightZoomVel, dt, zoomSpringK, zoomSpringC)
@@ -878,12 +1200,11 @@ func (a *app) animateZoom(c *ui.Context) {
 		a.lightXShown, a.lightYShown = a.lightX, a.lightY
 		a.lightZoomVel, a.lightXVel, a.lightYVel = 0, 0, 0
 		a.lightAnimating = false
-		return
+		return true, false
 	}
-	c.After(16 * time.Millisecond)
+	return true, true
 }
 
-// clamp keeps v within lo..hi.
 func clamp(v, lo, hi float64) float64 {
 	if v < lo {
 		return lo
@@ -894,92 +1215,93 @@ func clamp(v, lo, hi float64) float64 {
 	return v
 }
 
-// insidePhoto reports whether (x, y) lies on the photo as it is drawn.
 func insidePhoto(x, y, areaW, areaH, dispW, dispH float32, panX, panY float64) bool {
 	cx, cy := areaW/2+float32(panX), areaH/2+float32(panY)
 	return x >= cx-dispW/2 && x <= cx+dispW/2 && y >= cy-dispH/2 && y <= cy+dispH/2
 }
 
-// lightboxBitmap is the picture the lightbox shows at the zoom it has, and
-// asks for the pictures either side so stepping shows one at once.
-func (a *app) lightboxBitmap(c *ui.Context, p *Photo, areaW, areaH float32) (*ui.Bitmap, bool) {
+func (a *app) lightboxBitmap(p *Photo, areaW, areaH float32) (*ui.Bitmap, bool) {
 	want := previewFor(areaW, areaH, a.lightZoom)
 	a.prefetchNeighbors(p, want)
-	return a.photoBitmap(c, p, want)
+	return a.photoBitmap(p, want)
 }
 
-// photoBitmap is the picture a view shows for a photo: the frame of an
-// animated GIF that is due, or the still the cache has.
-func (a *app) photoBitmap(c *ui.Context, p *Photo, want int) (*ui.Bitmap, bool) {
-	if b := a.gifFrame(c, p, want); b != nil {
+func (a *app) photoBitmap(p *Photo, want int) (*ui.Bitmap, bool) {
+	if b := a.gifFrame(p, want); b != nil {
 		return b, true
 	}
 	return a.previewBitmap(p, want)
 }
 
-// lightboxCounter says which photo this is among the ones being browsed.
 func (a *app) lightboxCounter() string {
-	if i, ok := a.shownIndex(a.current); ok {
+	if i, ok := a.shownIndex(a.current.Peek()); ok {
 		return fmt.Sprintf("%d / %d", i+1, len(a.shownPhotos()))
 	}
 	return ""
 }
 
-// oneUp shows one photo alone with the editor beside it: what a right click's
-// "查看详情" opens, and where an edit happens.
-func (a *app) oneUp(c *ui.Context) {
-	p := a.lib.Get(a.current)
-	if p == nil {
-		if len(a.photos) == 0 {
-			a.emptyLibrary(c)
+// oneUp shows one photo alone with the editor beside it.
+func (a *app) oneUp() {
+	a.oneUpShortcuts()
+
+	activePath := func() string {
+		_ = a.photosRev.Get()
+		cur := a.current.Get()
+		if a.lib.Get(cur) != nil {
+			return cur
+		}
+		if len(a.photos) > 0 {
+			return a.photos[0].Path
+		}
+		return ""
+	}
+
+	chromeOp := func() float32 {
+		_ = a.animTick.Get()
+		if !a.oneUpHero.active || a.oneUpHero.closing {
+			return 1
+		}
+		if reducedMotion() {
+			return a.oneUpHero.raw
+		}
+		return fadeInLate(a.oneUpHero.raw)
+	}
+
+	ui.DynamicOn(activePath, func(path string) {
+		p := a.lib.Get(path)
+		if p == nil {
+			a.emptyLibrary()
 			return
 		}
-		p = a.photos[0]
-		a.current = p.Path
-	}
-	a.oneUpShortcuts(c)
-	pal := a.paletteNow()
-
-	heroRaw, heroEased, heroActive := float32(1), float32(1), false
-	if a.oneUpHero.active && !a.oneUpHero.closing {
-		r, e, done := a.oneUpHero.progress(c)
-		heroRaw, heroEased, heroActive = r, e, !done
-	}
-	chromeOp := float32(1)
-	if heroActive {
-		if reducedMotion(c) {
-			chromeOp = heroRaw
-		} else {
-			chromeOp = fadeInLate(heroRaw)
-		}
-	}
-
-	ui.Column(c).Grow(1).Background(pal.stage).Children(func() {
-		hdr := ui.Box(c).FillWidth().Opacity(chromeOp)
-		hdr.Children(func() {
-			a.oneUpHeader(c, p)
-			a.hairline(c, false)
-		})
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			a.oneUpPicture(c, p, heroActive, heroRaw, heroEased)
-			if a.editOpen {
-				a.editPanel(c, p)
-			}
+		ui.Column().Style(s.Grow(1), s.Background(tok.stage)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), ui.LiveOpacity(chromeOp)).Children(func() {
+				a.oneUpHeader(p)
+				a.hairline(false)
+			})
+			ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
+				a.oneUpPicture(p, chromeOp)
+				ui.Show(a.editOpen, func() {
+					a.editPanel(p)
+				})
+			})
 		})
 	})
 }
 
-// oneUpShortcuts navigates between photos with the arrow keys.
-func (a *app) oneUpShortcuts(c *ui.Context) {
-	if c.Shortcut(0, ui.KeyLeft) && !c.FocusTakesText() {
-		a.stepInput(-1, true)
-	}
-	if c.Shortcut(0, ui.KeyRight) && !c.FocusTakesText() {
-		a.stepInput(1, true)
-	}
+func (a *app) oneUpShortcuts() {
+	c := ui.Current()
+	ui.Shortcut(0, ui.KeyLeft, func() {
+		if !c.FocusTakesText() {
+			a.stepInput(-1, true)
+		}
+	})
+	ui.Shortcut(0, ui.KeyRight, func() {
+		if !c.FocusTakesText() {
+			a.stepInput(1, true)
+		}
+	})
 }
 
-// step moves to the photo before or after the one shown.
 func (a *app) step(delta int) {
 	a.stepInput(delta, false)
 }
@@ -989,11 +1311,11 @@ func (a *app) stepInput(delta int, keyboard bool) {
 	if len(photos) == 0 {
 		return
 	}
-	i, ok := a.shownIndex(a.current)
+	prev := a.current.Peek()
+	i, ok := a.shownIndex(prev)
 	if !ok {
 		return
 	}
-	prev := a.current
 	i = (i + delta + len(photos)) % len(photos)
 	dir := 1
 	if delta < 0 {
@@ -1001,145 +1323,175 @@ func (a *app) stepInput(delta int, keyboard bool) {
 	}
 	a.showInViewer(photos[i])
 	if a.hasRendered && prev != photos[i].Path {
-		if a.lightbox {
-			a.viewerStep.start(prev, dir, keyboard)
-		} else if a.mode == 2 {
-			a.oneUpStep.start(prev, dir, keyboard)
+		if a.lightbox.Peek() {
+			a.viewerStep.start(prev, dir, keyboard, a.now())
+			a.kickAnim()
+		} else if a.mode.Peek() == 2 {
+			a.oneUpStep.start(prev, dir, keyboard, a.now())
+			a.kickAnim()
 		}
 	}
 }
 
-// oneUpHeader is the bar above the picture: where it is, how it is rated, and
-// what the side panels show.
-func (a *app) oneUpHeader(c *ui.Context, p *Photo) {
-	pal := a.paletteNow()
-	ui.Row(c).Height(titlebarHeight).Padding(0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-		if a.iconButton(c, icons.arrowLeft, "回到网格 (esc)", false).Clicked() {
+func (a *app) oneUpHeader(p *Photo) {
+	ui.Row().Style(s.Height(titlebarHeight), s.Padding(0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
+		a.iconButton(icons.arrowLeft, "回到网格 (esc)", nil).OnClick(func() {
 			a.closeOneUp(false)
-		}
-		ui.Column(c).Gap(1).Grow(1).Children(func() {
-			ui.Text(c, p.Name).FontSize(13).Bold().SingleLine()
-			ui.Textf(c, "%s · %d × %d", p.Taken().Format("2006-01-02 15:04"), p.Width, p.Height).
-				FontSize(11).TextColor(pal.textSecondary).SingleLine()
 		})
-		a.ratingRow(c, p, 15)
-		heartIcon, heartCol := icons.heart, pal.textSecondary
-		if p.Favorite {
-			heartIcon, heartCol = icons.heartFilled, pal.favorite
-		}
-		heart := a.iconButtonTint(c, heartIcon, favoriteLabel(p.Favorite), heartCol)
-		if heart.Clicked() {
+		ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
+			ui.Text(p.Name).Style(s.FontSize(13), s.FontWeight(s.Bold), s.SingleLine(true))
+			ui.Textf("%s · %d × %d", p.Taken().Format("2006-01-02 15:04"), p.Width, p.Height).
+				Style(s.FontSize(11), s.TextColor(tok.textSecondary), s.SingleLine(true))
+		})
+		a.ratingRow(p, 15)
+		heart := a.iconButtonTint(
+			func() *ui.SVG {
+				_ = a.libRev.Get()
+				if p.Favorite {
+					return icons.heartFilled
+				}
+				return icons.heart
+			},
+			func() string {
+				_ = a.libRev.Get()
+				return favoriteLabel(p.Favorite)
+			},
+			func() s.Color {
+				_ = a.libRev.Get()
+				if p.Favorite {
+					return tok.favorite
+				}
+				return tok.textSecondary
+			},
+		)
+		heart.OnClick(func() {
 			a.setFavorite(p, !p.Favorite)
-			a.save()
 			a.viewKey = ""
+			a.save()
 			if p.Favorite {
-				a.celebrateHere(c, heart)
+				a.celebrateHere(heart)
 			}
-		}
-		ui.Box(c).Width(1).Height(20).Background(pal.borderSubtle).MarginX(4)
-		if a.iconButton(c, icons.sliders, "编辑这张照片", a.editOpen).Clicked() {
+		})
+		ui.Box().Style(s.Width(1), s.Height(20), s.Background(tok.borderSubtle), s.Margin(0, 4, 0, 4))
+		a.iconButton(icons.sliders, "编辑这张照片", a.editOpen.Get).OnClick(func() {
 			a.editKeyboard = false
-			if a.editOpen && a.draftFor == p.Path {
-				a.editOpen = false
+			if a.editOpen.Peek() && a.draftFor == p.Path {
+				a.editOpen.Set(false)
 				a.draftFor = ""
 			} else {
 				a.openEditPanel(p)
 			}
-		}
-		if a.iconButton(c, icons.expand, "在全屏查看中打开", false).Clicked() {
+		})
+		a.iconButton(icons.expand, "在全屏查看中打开", nil).OnClick(func() {
 			a.openViewer(p.Path)
-		}
-	})
-}
-
-// oneUpPicture draws the picture, fitted, or at its own size when zoomed.
-func (a *app) oneUpPicture(c *ui.Context, p *Photo, heroActive bool, heroRaw, heroEased float32) {
-	pal := a.paletteNow()
-	w, h := c.Size()
-	want := previewFor(w, h, 1)
-	bmp, ready := a.photoBitmap(c, p, want)
-	a.prefetchNeighbors(p, want)
-
-	stepRaw, stepEased, stepActive := float32(1), float32(1), false
-	if a.oneUpStep.active {
-		r, e, done := a.oneUpStep.progress(c)
-		stepRaw, stepEased, stepActive = r, e, !done
-	}
-	ctrlOp := float32(1)
-	if heroActive {
-		if reducedMotion(c) {
-			ctrlOp = heroRaw
-		} else {
-			ctrlOp = fadeInLate(heroRaw)
-		}
-	}
-
-	ui.Column(c).Grow(1).Fill().Center().Padding(24).Gap(12).Children(func() {
-		if !ready {
-			ui.Text(c, "载入中…").TextColor(pal.textSecondary)
-		} else if a.zoom == 0 {
-			im := ui.Image(c, bmp).Fit(ui.Contain).Grow(1)
-			if lb := im.LayoutBounds(); lb.W > 0 && lb.H > 0 {
-				a.oneUpDispRect = lb
-			}
-			if heroActive {
-				if reducedMotion(c) {
-					im = im.Opacity(heroRaw)
-				} else if a.oneUpDispRect.W > 0 && a.oneUpDispRect.H > 0 {
-					from := a.oneUpHero.fromRect
-					dst := a.oneUpDispRect
-					dx := (from.X + from.W/2) - (dst.X + dst.W/2)
-					dy := (from.Y + from.H/2) - (dst.Y + dst.H/2)
-					sx := from.W / max(dst.W, 1)
-					sy := from.H / max(dst.H, 1)
-					tx := dx * (1 - heroEased)
-					ty := dy * (1 - heroEased)
-					csx := lerp32(sx, 1, heroEased)
-					csy := lerp32(sy, 1, heroEased)
-					rad := lerp32(a.oneUpHero.fromRadius, a.oneUpHero.toRadius, heroEased)
-					im = im.TransformOrigin(0.5, 0.5).Translate(tx, ty).Scale(csx, csy).Radius(rad)
-					a.oneUpHero.curRect = ui.Rect{
-						X: dst.X + tx + (dst.W*(1-csx))/2,
-						Y: dst.Y + ty + (dst.H*(1-csy))/2,
-						W: dst.W * csx,
-						H: dst.H * csy,
-					}
-				}
-			} else if stepActive {
-				inOp := clamp01f(stepRaw / 0.65)
-				inDX := float32(a.oneUpStep.dir) * 28 * (1 - stepEased)
-				if reducedMotion(c) {
-					inOp = stepRaw
-					inDX = 0
-				}
-				im = im.Translate(inDX, 0).Opacity(inOp)
-			}
-			_ = im
-		} else {
-			ui.ScrollBoth(c).Grow(1).Children(func() {
-				ui.Image(c, bmp)
-			})
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Opacity(ctrlOp).Children(func() {
-			if a.iconButton(c, icons.chevronLeft, "上一张 (←)", false).Clicked() {
-				a.step(-1)
-			}
-			if a.iconButton(c, icons.chevronRight, "下一张 (→)", false).Clicked() {
-				a.step(1)
-			}
-			label := "适应窗口"
-			if a.zoom != 0 {
-				label = "原始大小"
-			}
-			if a.actionButton(c, label, icons.expand).Clicked() {
-				a.zoom = (a.zoom + 1) % 2
-			}
 		})
 	})
 }
 
-// viewEdit is the edit the picture is drawn with: the draft while it is being
-// edited, its own otherwise.
+func (a *app) oneUpPicture(p *Photo, ctrlOp func() float32) {
+	c := ui.Current()
+	size := c.Size()
+
+	bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+		_ = a.thumbRev.Get()
+		_ = a.draftRev.Get()
+		_ = a.libRev.Get()
+		sz := size.Get()
+		want := previewFor(sz.Width, sz.Height, 1)
+		a.prefetchNeighbors(p, want)
+		b, _ := a.photoBitmap(p, want)
+		return b
+	}, func(x, y *ui.Bitmap) bool { return x == y })
+
+	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Gap(12)).Children(func() {
+		ui.Show(func() bool { return bmpMemo.Get() == nil }, func() {
+			ui.Text("载入中…").Style(s.TextColor(tok.textSecondary))
+		}, func() {
+			ui.Show(func() bool { return a.zoom.Get() == 0 }, func() {
+				var imEl ui.Element
+				imEl = ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Contain).Style(
+					s.Grow(1),
+					s.Radius(func() float32 {
+						_ = a.animTick.Get()
+						if a.oneUpHero.active && !a.oneUpHero.closing && !reducedMotion() {
+							return lerp32(a.oneUpHero.fromRadius, a.oneUpHero.toRadius, a.oneUpHero.eased)
+						}
+						return 0
+					}),
+					ui.LivePose(func() s.Transform {
+						_ = a.animTick.Get()
+						if imEl.Valid() {
+							if lb := imEl.LayoutBounds(); lb.W > 0 && lb.H > 0 {
+								a.oneUpDispRect = lb
+							}
+						}
+						if a.oneUpHero.active && !a.oneUpHero.closing && !reducedMotion() && a.oneUpDispRect.W > 0 && a.oneUpDispRect.H > 0 {
+							from := a.oneUpHero.fromRect
+							dst := a.oneUpDispRect
+							dx := (from.X + from.W/2) - (dst.X + dst.W/2)
+							dy := (from.Y + from.H/2) - (dst.Y + dst.H/2)
+							sx := from.W / max(dst.W, 1)
+							sy := from.H / max(dst.H, 1)
+							tx := dx * (1 - a.oneUpHero.eased)
+							ty := dy * (1 - a.oneUpHero.eased)
+							csx := lerp32(sx, 1, a.oneUpHero.eased)
+							csy := lerp32(sy, 1, a.oneUpHero.eased)
+							a.oneUpHero.curRect = ui.Rect{
+								X: dst.X + tx + (dst.W*(1-csx))/2,
+								Y: dst.Y + ty + (dst.H*(1-csy))/2,
+								W: dst.W * csx,
+								H: dst.H * csy,
+							}
+							return s.Transform{
+								X: tx, Y: ty, ScaleX: csx, ScaleY: csy,
+								OriginX: s.Frac(0.5), OriginY: s.Frac(0.5),
+							}
+						}
+						if a.oneUpStep.active && !reducedMotion() {
+							return s.Transform{X: float32(a.oneUpStep.dir) * 28 * (1 - a.oneUpStep.eased)}
+						}
+						return s.Transform{}
+					}),
+					ui.LiveOpacity(func() float32 {
+						_ = a.animTick.Get()
+						if a.oneUpHero.active && !a.oneUpHero.closing && reducedMotion() {
+							return a.oneUpHero.raw
+						}
+						if a.oneUpStep.active {
+							if reducedMotion() {
+								return a.oneUpStep.raw
+							}
+							return clamp01f(a.oneUpStep.raw / 0.65)
+						}
+						return 1
+					}),
+				).Ref(&imEl)
+			}, func() {
+				ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Grow(1)).Children(func() {
+					ui.Image(func() ui.ImageSource { return bmpMemo.Get() })
+				})
+			})
+		})
+
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), ui.LiveOpacity(ctrlOp)).Children(func() {
+			a.iconButton(icons.chevronLeft, "上一张 (←)", nil).OnClick(func() {
+				a.step(-1)
+			})
+			a.iconButton(icons.chevronRight, "下一张 (→)", nil).OnClick(func() {
+				a.step(1)
+			})
+			a.actionButtonDyn(func() string {
+				if a.zoom.Get() != 0 {
+					return "原始大小"
+				}
+				return "适应窗口"
+			}, icons.expand).OnClick(func() {
+				a.zoom.Set((a.zoom.Peek() + 1) % 2)
+			})
+		})
+	})
+}
+
 func (a *app) viewEdit(p *Photo) EditState {
 	if a.draftFor == p.Path {
 		return a.draft
@@ -1147,31 +1499,50 @@ func (a *app) viewEdit(p *Photo) EditState {
 	return p.Edit
 }
 
-// openEditPanel starts editing a photo on a draft, so the edits show before
-// they are applied.
+func (a *app) loadDraftSignals(p *Photo) {
+	aspectName := "原始比例"
+	for _, ar := range aspectRatios {
+		if a.draft.HasCrop && a.draft.CropW > 0 && a.draft.CropH > 0 {
+			shape := a.draft.CropW * float64(max(p.Width, 1)) / (a.draft.CropH * float64(max(p.Height, 1)))
+			if ar.W != 0 && abs(shape-ar.W/ar.H) < 0.02 {
+				aspectName = ar.Name
+			}
+		}
+	}
+	a.draftAspect.Set(aspectName)
+	a.draftCropW.Set(a.draft.CropW)
+	a.draftCropH.Set(a.draft.CropH)
+	a.draftCropX.Set(a.draft.CropX)
+	a.draftCropY.Set(a.draft.CropY)
+	a.draftAngle.Set(a.draft.Angle)
+	a.draftExposure.Set(a.draft.Exposure)
+	a.draftContrast.Set(a.draft.Contrast)
+	a.draftSaturation.Set(a.draft.Saturation)
+	a.draftTemp.Set(a.draft.Temp)
+	a.draftVignette.Set(a.draft.Vignette)
+	a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+}
+
 func (a *app) openEditPanel(p *Photo) {
 	a.draft = p.Edit.Clone()
 	if !a.draft.HasCrop {
-		// A photo that has not been cropped shows the whole frame, so the
-		// crop sliders start at their full value rather than at zero.
 		a.draft.CropW, a.draft.CropH = 1, 1
 	}
 	a.draftFor = p.Path
-	a.editOpen = true
-	a.status = ""
+	a.loadDraftSignals(p)
+	a.editOpen.Set(true)
+	a.status.Set("")
 }
 
-// applyEdit settles the draft into the photo's edit, as one step the user can
-// undo.
 func (a *app) applyEdit(p *Photo) {
 	a.pushUndo(p)
 	p.Edit = a.draft.Clone()
 	a.draftFor = ""
 	a.save()
-	a.status = "已应用编辑"
+	a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+	a.status.Set("已应用编辑")
 }
 
-// pushUndo remembers the current edit so it can be undone.
 func (a *app) pushUndo(p *Photo) {
 	p.Undo = append(p.Undo, p.Edit.Clone())
 	if len(p.Undo) > 50 {
@@ -1180,7 +1551,6 @@ func (a *app) pushUndo(p *Photo) {
 	p.Redo = nil
 }
 
-// undoEdit steps back one edit, and reports whether it did.
 func (a *app) undoEdit(p *Photo) bool {
 	if len(p.Undo) == 0 {
 		return false
@@ -1193,7 +1563,6 @@ func (a *app) undoEdit(p *Photo) bool {
 	return true
 }
 
-// redoEdit steps forward one edit again.
 func (a *app) redoEdit(p *Photo) bool {
 	if len(p.Redo) == 0 {
 		return false
@@ -1207,264 +1576,303 @@ func (a *app) redoEdit(p *Photo) bool {
 }
 
 // editPanel is the panel that crops, straightens, turns and colors photos.
-func (a *app) editPanel(c *ui.Context, p *Photo) {
-	pal := a.paletteNow()
+func (a *app) editPanel(p *Photo) {
 	panelDur := durPanelMouse
 	if a.editKeyboard {
 		panelDur = durPanelKey
 	}
-	col := ui.Column(c).Key("edit-pane").Width(300).Shrink(0).Padding(16).Gap(12).Background(pal.chrome).
-		Border(1, pal.borderSubtle)
-	if a.hasRendered {
-		col = col.Transition(ui.ElementTransition{
-			Duration:     panelDur,
-			Ease:         motionEase,
-			Enter:        &ui.Motion{XPercent: 100, Opacity: 0},
-			Exit:         &ui.Motion{XPercent: 100, Opacity: 0},
-			ExitDuration: 180 * time.Millisecond,
-		})
+	a.editKeyboard = false
+
+	attrs := []s.Attr{
+		s.Width(300), s.NoShrink(true), s.Padding(16), s.Gap(12),
+		s.Background(tok.chrome), s.BorderWidth(1), s.BorderColor(tok.borderSubtle),
 	}
-	col.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, "编辑").FontSize(15).Bold().Grow(1)
-			if a.iconButton(c, icons.undo, "撤销 (⌘Z)", false).Clicked() {
+	if a.hasRendered {
+		attrs = append(attrs,
+			s.Enter(s.TranslatePercent(100, 0), s.Opacity(0)),
+			s.Exit(s.TranslatePercent(100, 0), s.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: panelDur, Ease: motionEase},
+				Pose:         true,
+				Opacity:      true,
+				ExitDuration: 180 * time.Millisecond,
+			}),
+		)
+	}
+
+	ui.Column().Key("edit-pane").Style(attrs...).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text("编辑").Style(s.FontSize(15), s.FontWeight(s.Bold), s.Grow(1))
+			a.iconButton(icons.undo, "撤销 (⌘Z)", nil).OnClick(func() {
 				a.undoEdit(p)
 				a.draft = p.Edit.Clone()
 				a.draftFor = p.Path
-			}
-			if a.iconButton(c, icons.redo, "重做 (⇧⌘Z)", false).Clicked() {
+				a.loadDraftSignals(p)
+			})
+			a.iconButton(icons.redo, "重做 (⇧⌘Z)", nil).OnClick(func() {
 				a.redoEdit(p)
 				a.draft = p.Edit.Clone()
 				a.draftFor = p.Path
-			}
-			if a.iconButton(c, icons.x, "关闭编辑器", false).Clicked() {
+				a.loadDraftSignals(p)
+			})
+			a.iconButton(icons.x, "关闭编辑器", nil).OnClick(func() {
 				a.draftFor = ""
-				a.editOpen = false
-			}
+				a.editOpen.Set(false)
+			})
 		})
-		ui.Textf(c, "撤销 %d · 重做 %d", len(p.Undo), len(p.Redo)).FontSize(11).TextColor(pal.textSecondary)
+		ui.Text(func() string {
+			_ = a.libRev.Get()
+			return fmt.Sprintf("撤销 %d · 重做 %d", len(p.Undo), len(p.Redo))
+		}).Style(s.FontSize(11), s.TextColor(tok.textSecondary))
 
 		tabNames := []string{"裁剪拉直", "旋转翻转", "色彩"}
-		tabs := ui.TabsBase(c, &a.editTab, len(tabNames))
-		tabList := tabs.List.Padding(2).Gap(4).Radius(6).Border(1, pal.borderSubtle).
-			Background(pal.stage).Ref(&a.editTabRowRef)
-		tabBox := c.Resolve(a.editTabRowRef).LayoutBounds()
-		tabList.Children(func() {
-			activeKey := itoa(a.editTab)
-			a.editTabPill.sync(c, activeKey)
-			pillDrawn := a.editTabPill.willDraw()
-			for i, name := range tabNames {
-				on := a.editTab == i
-				tab := tabs.Tab(i).Height(controlCompact-4).Padding(0, 10).Radius(4).Grow(1).Center()
-				colText := pal.textSecondary
-				if on {
-					colText = pal.textPrimary
-					if !pillDrawn {
-						tab = tab.Background(pal.selected)
-					}
-				} else if tab.Hovered() {
-					tab = tab.Background(pal.hover)
-					colText = pal.textPrimary
+		tabs := ui.TabsBase(a.editTab)
+		tabList := tabs.List.Style(
+			s.Padding(2), s.Gap(4), s.Radius(6),
+			s.BorderWidth(1), s.BorderColor(tok.borderSubtle),
+			s.Background(tok.stage),
+		)
+		a.editTabPill.setContainer(tabList)
+
+		ui.Watch(a.editTab.Get, func(tab, prev int) {
+			if tab != a.lastEditTab {
+				if tab > a.lastEditTab {
+					a.editTabDir = 1
+				} else {
+					a.editTabDir = -1
 				}
+				a.lastEditTab = tab
+			}
+			a.editTabPill.sync(itoa(tab), a.kickAnim)
+		})
+		pillDrawn := func() bool {
+			_ = a.animTick.Get()
+			return a.editTabPill.willDraw()
+		}
+
+		tabList.Children(func() {
+			for i, name := range tabNames {
+				i, name := i, name
+				isOn := func() bool { return a.editTab.Get() == i }
+				tab := tabs.Tab().Group().Style(
+					s.Height(controlCompact-4), s.Padding(0, 10), s.Radius(4),
+					s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(func() s.Color {
+						if isOn() && !pillDrawn() {
+							return tok.selected
+						}
+						return s.Transparent
+					}),
+					s.When(func() bool { return !isOn() }, s.Hover(s.Background(tok.hover))),
+				)
 				tab.Children(func() {
-					ui.Text(c, name).FontSize(12).TextColor(colText).SingleLine()
+					ui.Text(name).Style(
+						s.FontSize(12), s.SingleLine(true),
+						s.TextColor(func() s.Color {
+							if isOn() {
+								return tok.textPrimary
+							}
+							return tok.textSecondary
+						}),
+						s.GroupHover(s.TextColor(tok.textPrimary)),
+					)
 				})
-				a.editTabPill.record(itoa(i), tab, tabBox)
+				a.editTabPill.register(itoa(i), tab)
 			}
-			a.editTabPill.draw(c, pal.selected, ui.Transparent, 0, 4)
+			a.editTabPill.view(a.animTick, tok.selected, s.Transparent, 0, 4)
 		})
-		if a.editTab != a.lastEditTab {
-			if a.editTab > a.lastEditTab {
-				a.editTabDir = 1
-			} else {
-				a.editTabDir = -1
-			}
-			a.lastEditTab = a.editTab
-		}
 
-		body := ui.Column(c).Key(a.editTab).Grow(1).Gap(10)
-		if a.hasRendered && a.editTabDir != 0 {
-			body = body.Transition(ui.ElementTransition{
-				Duration:     220 * time.Millisecond,
-				Ease:         motionEase,
-				Enter:        &ui.Motion{X: float32(a.editTabDir) * 16, Opacity: 0},
-				Exit:         &ui.Motion{Opacity: 0},
-				ExitDuration: 90 * time.Millisecond,
+		ui.DynamicOn(a.editTab.Get, func(tab int) {
+			bodyAttrs := []s.Attr{s.Grow(1), s.Gap(10)}
+			if a.hasRendered && a.editTabDir != 0 {
+				bodyAttrs = append(bodyAttrs,
+					s.Enter(s.X(float32(a.editTabDir)*16), s.Opacity(0)),
+					s.Exit(s.Opacity(0)),
+					ui.Animate(&ui.Transition{
+						Animation:    ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEase},
+						Pose:         true,
+						Opacity:      true,
+						ExitDuration: 90 * time.Millisecond,
+					}),
+				)
+			}
+			ui.Column().Key(tab).Style(bodyAttrs...).Children(func() {
+				switch tab {
+				case 1:
+					a.rotateControls(p)
+				case 2:
+					a.colorControls(p)
+				default:
+					a.cropControls(p)
+				}
 			})
-		}
-		body.Children(func() {
-			switch a.editTab {
-			case 1:
-				a.rotateControls(c, p)
-			case 2:
-				a.colorControls(c, p)
-			default:
-				a.cropControls(c, p)
-			}
 		})
 
-		a.hairline(c, false)
-		ui.Row(c).Gap(6).Children(func() {
-			if a.actionButton(c, "还原", icons.undo).Clicked() {
+		a.hairline(false)
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			a.actionButton("还原", icons.undo).OnClick(func() {
 				a.pushUndo(p)
 				p.Edit = EditState{}
-				a.draft = EditState{}
+				a.draft = EditState{CropW: 1, CropH: 1}
 				a.draftFor = p.Path
+				a.loadDraftSignals(p)
 				a.save()
-			}
-			ui.Spacer(c).Grow(1)
-			if a.quietButton(c, "取消", nil).Clicked() {
+			})
+			ui.Spacer().Style(s.Grow(1))
+			a.quietButton("取消", nil).OnClick(func() {
 				a.draftFor = ""
-				a.editOpen = false
-			}
-			if a.primaryAction(c, "应用", icons.check).Clicked() {
+				a.editOpen.Set(false)
+			})
+			a.primaryAction("应用", icons.check).OnClick(func() {
 				a.applyEdit(p)
-			}
+			})
 		})
-		ui.Text(c, "编辑只记录在库里，原文件不被修改").FontSize(10).TextColor(pal.textDisabled)
+		ui.Text("编辑只记录在库里，原文件不被修改").Style(s.FontSize(10), s.TextColor(tok.textDisabled))
 	})
 }
 
-// cropControls crop, pan and straighten the draft.
-func (a *app) cropControls(c *ui.Context, p *Photo) {
-	pal := a.paletteNow()
-	if a.draftFor != p.Path {
-		a.draft = p.Edit.Clone()
-		a.draftFor = p.Path
-	}
-	aspectName := "原始比例"
-	for _, ar := range aspectRatios {
-		if a.draft.HasCrop && a.draft.CropW > 0 && a.draft.CropH > 0 {
-			shape := a.draft.CropW * float64(max(p.Width, 1)) / (a.draft.CropH * float64(max(p.Height, 1)))
-			if ar.W != 0 && abs(shape-ar.W/ar.H) < 0.02 {
-				aspectName = ar.Name
-			}
-		}
-	}
+func (a *app) cropControls(p *Photo) {
 	var names []string
 	for _, ar := range aspectRatios {
 		names = append(names, ar.Name)
 	}
-	a.sliderField(c, "比例", func() {
-		if ui.Select(c, &aspectName, names).Changed() {
+	a.sliderField("比例", func() {
+		ui.Select(a.draftAspect, names).OnChange(func() {
+			chosen := a.draftAspect.Peek()
 			for _, ar := range aspectRatios {
-				if ar.Name == aspectName {
+				if ar.Name == chosen {
 					x, y, w, h := cropForShape(p.Width, p.Height, ar)
 					a.draft.CropX, a.draft.CropY, a.draft.CropW, a.draft.CropH = x, y, w, h
 					a.draft.HasCrop = ar.W != 0
+					a.draftCropX.Set(x)
+					a.draftCropY.Set(y)
+					a.draftCropW.Set(w)
+					a.draftCropH.Set(h)
+					a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
 				}
 			}
-		}
+		})
 	})
-	a.sliderField(c, "宽度", func() {
-		if ui.Slider(c, &a.draft.CropW, 0.15, 1).Changed() {
+	a.sliderField("宽度", func() {
+		ui.Slider(a.draftCropW, 0.15, 1).OnChange(func() {
+			a.draft.CropW = a.draftCropW.Peek()
 			a.draft.HasCrop = true
 			a.draft.CropX = min(a.draft.CropX, 1-a.draft.CropW)
-		}
+			a.draftCropX.Set(a.draft.CropX)
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	a.sliderField(c, "高度", func() {
-		if ui.Slider(c, &a.draft.CropH, 0.15, 1).Changed() {
+	a.sliderField("高度", func() {
+		ui.Slider(a.draftCropH, 0.15, 1).OnChange(func() {
+			a.draft.CropH = a.draftCropH.Peek()
 			a.draft.HasCrop = true
 			a.draft.CropY = min(a.draft.CropY, 1-a.draft.CropH)
-		}
+			a.draftCropY.Set(a.draft.CropY)
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	a.sliderField(c, "水平位置", func() {
-		if ui.Slider(c, &a.draft.CropX, 0, 0.99).Changed() {
+	a.sliderField("水平位置", func() {
+		ui.Slider(a.draftCropX, 0, 0.99).OnChange(func() {
 			a.draft.HasCrop = true
-			a.draft.CropX = min(a.draft.CropX, 1-a.draft.CropW)
-		}
+			a.draft.CropX = min(a.draftCropX.Peek(), 1-a.draft.CropW)
+			a.draftCropX.Set(a.draft.CropX)
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	a.sliderField(c, "垂直位置", func() {
-		if ui.Slider(c, &a.draft.CropY, 0, 0.99).Changed() {
+	a.sliderField("垂直位置", func() {
+		ui.Slider(a.draftCropY, 0, 0.99).OnChange(func() {
 			a.draft.HasCrop = true
-			a.draft.CropY = min(a.draft.CropY, 1-a.draft.CropH)
-		}
+			a.draft.CropY = min(a.draftCropY.Peek(), 1-a.draft.CropH)
+			a.draftCropY.Set(a.draft.CropY)
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "拉直").FontSize(11).TextColor(pal.textSecondary).Width(56)
-		ui.Slider(c, &a.draft.Angle, -15, 15).Grow(1)
-		ui.Textf(c, "%.1f°", a.draft.Angle).FontSize(11).TextColor(pal.textSecondary).Width(44)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("拉直").Style(s.FontSize(11), s.TextColor(tok.textSecondary), s.Width(56))
+		ui.Slider(a.draftAngle, -15, 15).OnChange(func() {
+			a.draft.Angle = a.draftAngle.Peek()
+			if a.draft.Angle != 0 {
+				a.draft.HasCrop = true
+			}
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		}).Style(s.Grow(1))
+		ui.Text(func() string { return fmt.Sprintf("%.1f°", a.draftAngle.Get()) }).Style(s.FontSize(11), s.TextColor(tok.textSecondary), s.Width(44))
 	})
-	if a.draft.Angle != 0 {
-		a.draft.HasCrop = true
-	}
 }
 
-// rotateControls turns and flips the draft.
-func (a *app) rotateControls(c *ui.Context, p *Photo) {
-	pal := a.paletteNow()
-	if a.draftFor != p.Path {
-		a.draft = p.Edit.Clone()
-		a.draftFor = p.Path
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		if a.actionButton(c, "左转 90°", icons.rotateLeft).Grow(1).Clicked() {
+func (a *app) rotateControls(p *Photo) {
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		a.actionButton("左转 90°", icons.rotateLeft).Style(s.Grow(1)).OnClick(func() {
 			a.draft.Rotate = (a.draft.Rotate + 270) % 360
-		}
-		if a.actionButton(c, "右转 90°", icons.rotateRight).Grow(1).Clicked() {
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
+		a.actionButton("右转 90°", icons.rotateRight).Style(s.Grow(1)).OnClick(func() {
 			a.draft.Rotate = (a.draft.Rotate + 90) % 360
-		}
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	ui.Row(c).Gap(8).Children(func() {
-		if a.chip(c, "水平翻转", a.draft.FlipH).Clicked() {
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		a.chip("水平翻转", func() bool { _ = a.draftRev.Get(); return a.draft.FlipH }).OnClick(func() {
 			a.draft.FlipH = !a.draft.FlipH
-		}
-		if a.chip(c, "垂直翻转", a.draft.FlipV).Clicked() {
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
+		a.chip("垂直翻转", func() bool { _ = a.draftRev.Get(); return a.draft.FlipV }).OnClick(func() {
 			a.draft.FlipV = !a.draft.FlipV
-		}
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	ui.Textf(c, "当前：旋转 %d°%s%s", a.draft.Rotate, flippedText(a.draft.FlipH, " · 水平翻转"), flippedText(a.draft.FlipV, " · 垂直翻转")).
-		FontSize(11).TextColor(pal.textSecondary).Wrap()
+	ui.Text(func() string {
+		_ = a.draftRev.Get()
+		return fmt.Sprintf("当前：旋转 %d°%s%s", a.draft.Rotate, flippedText(a.draft.FlipH, " · 水平翻转"), flippedText(a.draft.FlipV, " · 垂直翻转"))
+	}).Style(s.FontSize(11), s.TextColor(tok.textSecondary))
 }
 
-// colorControls changes the light and the color of the draft. The adjustments
-// are rendered into the picture the cache makes, so the preview is the photo
-// the export writes.
-func (a *app) colorControls(c *ui.Context, p *Photo) {
-	pal := a.paletteNow()
-	if a.draftFor != p.Path {
-		a.draft = p.Edit.Clone()
-		a.draftFor = p.Path
-	}
-	a.valueSlider(c, "曝光", &a.draft.Exposure, -1, 1)
-	a.valueSlider(c, "对比度", &a.draft.Contrast, -1, 1)
-	a.valueSlider(c, "饱和度", &a.draft.Saturation, -1, 1)
-	a.valueSlider(c, "色温", &a.draft.Temp, -1, 1)
-	a.valueSlider(c, "暗角", &a.draft.Vignette, 0, 1)
-	ui.Row(c).Gap(6).Children(func() {
-		if a.chip(c, "重置色彩", false).Clicked() {
+func (a *app) colorControls(p *Photo) {
+	a.valueSlider("曝光", a.draftExposure, &a.draft.Exposure, -1, 1)
+	a.valueSlider("对比度", a.draftContrast, &a.draft.Contrast, -1, 1)
+	a.valueSlider("饱和度", a.draftSaturation, &a.draft.Saturation, -1, 1)
+	a.valueSlider("色温", a.draftTemp, &a.draft.Temp, -1, 1)
+	a.valueSlider("暗角", a.draftVignette, &a.draft.Vignette, 0, 1)
+	ui.Row().Style(s.Gap(6)).Children(func() {
+		a.chip("重置色彩", nil).OnClick(func() {
 			a.draft.Exposure = 0
 			a.draft.Contrast = 0
 			a.draft.Saturation = 0
 			a.draft.Temp = 0
 			a.draft.Vignette = 0
-		}
+			a.draftExposure.Set(0)
+			a.draftContrast.Set(0)
+			a.draftSaturation.Set(0)
+			a.draftTemp.Set(0)
+			a.draftVignette.Set(0)
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
-	ui.Text(c, "预览与导出一致，改动只存在库里").FontSize(10).TextColor(pal.textDisabled).Wrap()
+	ui.Text("预览与导出一致，改动只存在库里").Style(s.FontSize(10), s.TextColor(tok.textDisabled))
 }
 
-// sliderField is a labeled slider in the editor's panel.
-func (a *app) sliderField(c *ui.Context, label string, fn func()) {
-	pal := a.paletteNow()
-	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(pal.textSecondary)
+func (a *app) sliderField(label string, fn func()) {
+	ui.Column().Style(s.Gap(2)).Children(func() {
+		ui.Text(label).Style(s.FontSize(11), s.TextColor(tok.textSecondary))
 		fn()
 	})
 }
 
-// valueSlider is a slider of an adjustment between two bounds, with its value.
-func (a *app) valueSlider(c *ui.Context, label string, value *float64, lo, hi float64) {
-	pal := a.paletteNow()
-	ui.Column(c).Gap(2).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(11).TextColor(pal.textSecondary).Grow(1)
-			ui.Textf(c, "%+.0f", *value*100).FontSize(11).TextColor(pal.textPrimary)
+func (a *app) valueSlider(label string, sig *ui.Signal[float64], dst *float64, lo, hi float64) {
+	ui.Column().Style(s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(11), s.TextColor(tok.textSecondary), s.Grow(1))
+			ui.Text(func() string {
+				return fmt.Sprintf("%+.0f", sig.Get()*100)
+			}).Style(s.FontSize(11), s.TextColor(tok.textPrimary))
 		})
-		ui.Slider(c, value, lo, hi)
+		ui.Slider(sig, lo, hi).OnChange(func() {
+			*dst = sig.Peek()
+			a.draftRev.Update(func(n uint64) uint64 { return n + 1 })
+		})
 	})
 }
 
-// flippedText is a suffix for the rotation summary.
 func flippedText(on bool, text string) string {
 	if on {
 		return text
@@ -1472,7 +1880,6 @@ func flippedText(on bool, text string) string {
 	return ""
 }
 
-// humanSize writes a number of bytes for people.
 func humanSize(n int64) string {
 	const unit = 1024
 	if n < unit {

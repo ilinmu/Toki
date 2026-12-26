@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,27 +35,36 @@ type gifShow struct {
 	loading bool
 	start   time.Time
 	started bool
+	cancel  func()
 }
 
 // gifFrame is the frame of an animated photo to show now, or nil when the
-// photo is not an animated GIF or its frames are not ready yet. It asks for
-// the next frame when one is due.
-func (a *app) gifFrame(c *ui.Context, p *Photo, want int) *ui.Bitmap {
+// photo is not an animated GIF or its frames are not ready yet. It schedules
+// the next frame timer when one is due.
+func (a *app) gifFrame(p *Photo, want int) *ui.Bitmap {
+	c := a.ctx
 	if !isGIFPath(p.Path) {
 		return nil
 	}
+	// Follow GIF ticks so the image binding repaints on each frame advance.
+	_ = a.gifTick.Get()
+
 	size := min(want, animMaxSide)
 	key := p.Path + "\x00" + itoa(int(p.ModUnix)) + "\x00" + itoa(size)
 
 	a.anim.mu.Lock()
 	if a.anim.key != key {
 		old := a.anim.frames
+		cancel := a.anim.cancel
 		a.anim.key, a.anim.frames, a.anim.delays = key, nil, nil
-		a.anim.loading, a.anim.started = false, false
+		a.anim.loading, a.anim.started, a.anim.cancel = false, false, nil
 		a.anim.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		releaseBitmaps(old)
 		a.loadGIF(p.Path, key, size)
-		return nil
+		a.anim.mu.Lock()
 	}
 	if a.anim.loading || len(a.anim.frames) == 0 {
 		a.anim.mu.Unlock()
@@ -65,7 +73,11 @@ func (a *app) gifFrame(c *ui.Context, p *Photo, want int) *ui.Bitmap {
 	frames, delays := a.anim.frames, a.anim.delays
 	if !a.anim.started {
 		a.anim.started = true
-		a.anim.start = c.Now()
+		if c != nil {
+			a.anim.start = c.Now()
+		} else {
+			a.anim.start = time.Now()
+		}
 	}
 	started := a.anim.start
 	a.anim.mu.Unlock()
@@ -73,9 +85,22 @@ func (a *app) gifFrame(c *ui.Context, p *Photo, want int) *ui.Bitmap {
 	if len(frames) == 1 || len(delays) == 0 {
 		return frames[0]
 	}
-	i, next := frameAt(c.Now().Sub(started), delays)
-	if next > 0 {
-		c.After(next)
+	now := time.Now()
+	if c != nil {
+		now = c.Now()
+	}
+	i, next := frameAt(now.Sub(started), delays)
+	if next > 0 && c != nil {
+		a.anim.mu.Lock()
+		if a.anim.cancel == nil {
+			a.anim.cancel = c.After(next, func() {
+				a.anim.mu.Lock()
+				a.anim.cancel = nil
+				a.anim.mu.Unlock()
+				a.gifTick.Update(func(n uint64) uint64 { return n + 1 })
+			})
+		}
+		a.anim.mu.Unlock()
 	}
 	return frames[i]
 }
@@ -116,7 +141,7 @@ func (a *app) loadGIF(path, key string, size int) {
 			a.anim.mu.Unlock()
 			return
 		}
-		mygo.RunOnMain(func() {
+		a.dispatch(func() {
 			bmps := make([]*ui.Bitmap, len(frames))
 			for i, f := range frames {
 				bmps[i] = ui.NewBitmap(f)
@@ -132,7 +157,7 @@ func (a *app) loadGIF(path, key string, size int) {
 			a.anim.loading, a.anim.started = false, false
 			a.anim.mu.Unlock()
 			releaseBitmaps(old)
-			a.refreshUI()
+			a.gifTick.Update(func(n uint64) uint64 { return n + 1 })
 		})
 	}()
 }

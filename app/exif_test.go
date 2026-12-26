@@ -181,8 +181,8 @@ func TestViewsRender(t *testing.T) {
 		t.Fatal("the sidebar is missing")
 	}
 
-	a.mode = 2
-	a.current = path
+	a.mode.Set(2)
+	a.current.Set(path)
 	one := ui.NewTester(a.view, 1100, 720)
 	for _, want := range []string{"beach.png", "信息", "文件名", "拍摄时间"} {
 		if !one.HasText(want) {
@@ -191,8 +191,8 @@ func TestViewsRender(t *testing.T) {
 	}
 
 	// The search box filters what the grid shows.
-	a.mode = 0
-	a.query = "nothing-matches"
+	a.mode.Set(0)
+	a.query.Set("nothing-matches")
 	a.viewKey = ""
 	empty := ui.NewTester(a.view, 1100, 720)
 	if !empty.HasText("这里还没有照片") {

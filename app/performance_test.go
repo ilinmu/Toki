@@ -50,7 +50,7 @@ func TestALargeGridBuildsOnlyVisibleCards(t *testing.T) {
 		t.Fatalf("a grid of 5000 photos built %d card labels, want only the visible ones", got)
 	}
 	// Scrolling to the end must stay just as small.
-	a.libScroll.Y = a.libScroll.MaxY
+	a.libScroll.ScrollTo(0, a.libScroll.MaxY())
 	view.Frame()
 	if got := countNamed(view, "photo-"); got > 80 {
 		t.Fatalf("the end of the grid built %d card labels", got)
@@ -87,11 +87,11 @@ func TestTheSidebarIsIndexedOnce(t *testing.T) {
 // transition smoothly via FLIP without rebuilding the flow layout on each frame.
 func TestTheThumbnailSizeEases(t *testing.T) {
 	a := manyPhotosApp(t, 40)
-	a.set.ThumbSize = 0
+	a.setThumbSize(0)
 	view := ui.NewTester(a.view, 1180, 760)
 	view.Frame()
 	view.Frame()
-	a.set.ThumbSize = 2
+	a.setThumbSize(2)
 	view.Frame()
 	if !a.flowReflow.active || !a.flowReflow.sizeChange {
 		t.Fatalf("thumb size change did not start FLIP reflow: %+v", a.flowReflow)

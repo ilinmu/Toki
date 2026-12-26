@@ -31,27 +31,27 @@ func (a *app) menu() *mygo.Menu {
 			mygo.Separator(),
 			{Label: "新建相册…", Accelerator: "CmdOrCtrl+Shift+N", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.setModalOrigin(ui.Element{}, true)
-				a.albumName, a.albumDesc = "", ""
-				a.newAlbumOpen = true
+				a.albumName.Set("")
+				a.albumDesc.Set("")
+				a.newAlbumOpen.Set(true)
 			}},
 			{Label: "加入相册…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.setModalOrigin(ui.Element{}, true)
-				a.albumOpen = true
+				a.albumOpen.Set(true)
 			}},
 			{Label: "给选中照片加标签…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				if len(a.target()) > 0 {
 					a.setModalOrigin(ui.Element{}, true)
-					a.tagOpen = true
+					a.tagOpen.Set(true)
 				}
 			}},
 			mygo.Separator(),
 			{Label: "清空缩略图缓存", Click: func(*mygo.MenuItem, *mygo.Window) {
 				if err := a.thumbs.clearDisk(); err != nil {
-					a.status = "清理失败: " + err.Error()
+					a.status.Set("清理失败: " + err.Error())
 				} else {
-					a.status = "缩略图缓存已清空"
+					a.status.Set("缩略图缓存已清空")
 				}
-				a.refreshUI()
 			}},
 			{Label: "移出库…", Click: func(*mygo.MenuItem, *mygo.Window) { a.forgetSelected() }},
 		}},
@@ -60,24 +60,29 @@ func (a *app) menu() *mygo.Menu {
 			{Label: "网格排列", Accelerator: "CmdOrCtrl+1", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.arrangePill.markKeyboard()
 				a.flowReflow.nextKeyboard = true
-				a.mode, a.layout = 0, 0
+				a.mode.Set(0)
+				a.layout.Set(0)
 				a.saveLayout()
 			}},
 			{Label: "瀑布流排列", Accelerator: "CmdOrCtrl+2", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.arrangePill.markKeyboard()
 				a.flowReflow.nextKeyboard = true
-				a.mode, a.layout = 0, 1
+				a.mode.Set(0)
+				a.layout.Set(1)
 				a.saveLayout()
 			}},
 			mygo.Separator(),
 			{Label: "照片信息", Accelerator: "CmdOrCtrl+Shift+I", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.bpChanged = false
 				a.inspectorKeyboard = true
-				a.inspectorOpen = !a.inspectorOpen
+				a.inspectorOpen.Set(!a.inspectorOpen.Peek())
 			}},
 			{Label: "搜索照片…", Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.focusSearch = true
-				if a.mode == 2 {
+				if a.mode.Peek() == 2 {
 					a.closeOneUp(true)
+				}
+				if a.searchInput != nil && a.searchInput.Valid() {
+					a.searchInput.Focus()
 				}
 			}},
 			{Label: "命令面板…", Accelerator: "CmdOrCtrl+Shift+K", Click: func(*mygo.MenuItem, *mygo.Window) { a.openCommandFrom(true) }},
@@ -85,17 +90,17 @@ func (a *app) menu() *mygo.Menu {
 			{Label: "小缩略图", Accelerator: "CmdOrCtrl+9", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.thumbSizePill.markKeyboard()
 				a.flowReflow.nextKeyboard = true
-				a.set.ThumbSize = 0
+				a.setThumbSize(0)
 				a.saveSettings()
 			}},
 			{Label: "中缩略图", Accelerator: "CmdOrCtrl+0", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.thumbSizePill.markKeyboard()
 				a.flowReflow.nextKeyboard = true
-				a.set.ThumbSize = 1
+				a.setThumbSize(1)
 				a.saveSettings()
 			}},
 			{Label: "大缩略图", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.set.ThumbSize = 2
+				a.setThumbSize(2)
 				a.saveSettings()
 			}},
 			mygo.Separator(),
@@ -108,7 +113,7 @@ func (a *app) menu() *mygo.Menu {
 			}},
 			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.setModalOrigin(ui.Element{}, true)
-				a.settingsOpen = true
+				a.settingsOpen.Set(true)
 			}},
 		}},
 		{Role: mygo.RoleWindowMenu},
@@ -137,17 +142,16 @@ func (a *app) addFolder() {
 		}
 	}
 	if !added {
-		a.status = "这些文件夹已经在监视中"
+		a.status.Set("这些文件夹已经在监视中")
 		return
 	}
 	a.save()
-	a.viewKey = ""
+	a.invalidateView()
 	a.refresh()
 }
 
 // prewarm makes the thumbnails and small previews the views will ask for, in
-// the background: an import prepares itself instead of showing placeholders
-// one by one when the user first scrolls. It skips anything already on disk.
+// the background.
 func (a *app) prewarm(photos []*Photo) {
 	if len(photos) == 0 || !uiReady.Load() || !a.prewarmRunning.CompareAndSwap(false, true) {
 		return
@@ -180,10 +184,10 @@ func (a *app) prewarm(photos []*Photo) {
 	}
 	total := len(jobs)
 	baseline := a.thumbs.PrewarmDone()
-	mygo.RunOnMain(func() {
-		a.preparing = true
-		a.prepareDone, a.prepareTotal = 0, total
-		a.refreshUI()
+	a.dispatch(func() {
+		a.preparing.Set(true)
+		a.prepareDone.Set(0)
+		a.prepareTotal.Set(total)
 	})
 	go func() {
 		skipped := 0
@@ -192,31 +196,28 @@ func (a *app) prewarm(photos []*Photo) {
 			if a.thumbs.Prewarm(j.path, j.mod, j.size, j.edit, j.bitmap) {
 				enqueued++
 			} else {
-				skipped++ // already cached, or already queued by a view
+				skipped++
 			}
 			if enqueued%25 == 0 {
 				done := skipped + int(a.thumbs.PrewarmDone()-baseline)
-				mygo.RunOnMain(func() {
-					a.prepareDone = min(total, done)
-					a.refreshUI()
+				a.dispatch(func() {
+					a.prepareDone.Set(min(total, done))
 				})
 			}
 		}
 		for {
 			done := skipped + int(a.thumbs.PrewarmDone()-baseline)
-			mygo.RunOnMain(func() {
-				a.prepareDone = min(total, done)
-				a.refreshUI()
+			a.dispatch(func() {
+				a.prepareDone.Set(min(total, done))
 			})
 			if done >= total {
 				break
 			}
 			time.Sleep(150 * time.Millisecond)
 		}
-		mygo.RunOnMain(func() {
-			a.prepareDone = total
-			a.preparing = false
-			a.refreshUI()
+		a.dispatch(func() {
+			a.prepareDone.Set(total)
+			a.preparing.Set(false)
 		})
 		a.prewarmRunning.Store(false)
 	}()
@@ -224,16 +225,16 @@ func (a *app) prewarm(photos []*Photo) {
 
 // refresh scans every watched folder again, without blocking the window.
 func (a *app) refresh() {
-	if a.scanning {
+	if a.scanning.Peek() {
 		return
 	}
 	folders := a.lib.FolderList()
 	if len(folders) == 0 {
-		a.status = "还没有被监视的文件夹"
+		a.status.Set("还没有被监视的文件夹")
 		return
 	}
-	a.scanning = true
-	a.status = ""
+	a.scanning.Set(true)
+	a.status.Set("")
 	go func() {
 		var total scanStats
 		for _, dir := range folders {
@@ -242,10 +243,9 @@ func (a *app) refresh() {
 				if done%200 != 0 {
 					return
 				}
-				mygo.RunOnMain(func() {
+				a.dispatch(func() {
 					if a.win != nil {
-						a.scanMsg = fmt.Sprintf("%s · %d", filepath.Base(dir), done)
-						a.refreshUI()
+						a.scanMsg.Set(fmt.Sprintf("%s · %d", filepath.Base(dir), done))
 					}
 				})
 			})
@@ -258,24 +258,24 @@ func (a *app) refresh() {
 		gone := a.prune()
 		a.save()
 		photos := a.lib.Snapshot()
-		mygo.RunOnMain(func() {
-			a.scanning = false
-			a.scanMsg = ""
-			a.viewKey = ""
-			a.status = fmt.Sprintf("扫描完成：新增 %d · 更新 %d · 未变 %d · 重复跳过 %d · 移除失效 %d",
-				total.Added, total.Updated, total.Skipped, total.Duplicates, gone)
+		a.dispatch(func() {
+			a.scanning.Set(false)
+			a.scanMsg.Set("")
+			a.invalidateView()
+			a.status.Set(fmt.Sprintf("扫描完成：新增 %d · 更新 %d · 未变 %d · 重复跳过 %d · 移除失效 %d",
+				total.Added, total.Updated, total.Skipped, total.Duplicates, gone))
 			a.prewarm(photos)
-			a.refreshUI()
 		})
 	}()
 }
 
 // selectAll chooses every photo shown.
 func (a *app) selectAll() {
-	a.sel.Clear()
-	for _, p := range a.photos {
-		a.sel.Add(p.Path)
+	keys := make([]string, len(a.photos))
+	for i, p := range a.photos {
+		keys[i] = p.Path
 	}
+	a.sel.Replace(keys...)
 }
 
 // openPhoto shows one photo alone.
@@ -287,7 +287,7 @@ func (a *app) openPhoto(path string) {
 func (a *app) starSelection(n int) {
 	for _, p := range a.target() {
 		if n == 1 && p.Stars > 0 {
-			p.Stars = 0 // a second click on the star clears it
+			p.Stars = 0
 		} else {
 			p.Stars = n
 		}
@@ -320,16 +320,16 @@ func (a *app) forgetSelected() {
 	var paths []string
 	for _, p := range photos {
 		paths = append(paths, p.Path)
-		a.sel.Remove(p.Path)
+		a.sel.Delete(p.Path)
 	}
 	a.lib.Forget(paths)
-	a.current = ""
-	if a.mode == 2 {
-		a.mode = 0
+	a.current.Set("")
+	if a.mode.Peek() == 2 {
+		a.mode.Set(0)
 	}
 	a.viewKey = ""
 	a.save()
-	a.status = fmt.Sprintf("已移出 %d 张", len(paths))
+	a.status.Set(fmt.Sprintf("已移出 %d 张", len(paths)))
 }
 
 // writeMetadataForSelection writes captions, tags and stars into the files
@@ -346,13 +346,12 @@ func (a *app) writeMetadataForSelection() {
 				failed++
 			}
 		}
-		mygo.RunOnMain(func() {
+		a.dispatch(func() {
 			if failed > 0 {
-				a.status = fmt.Sprintf("写入元数据：%d 成功，%d 失败", len(photos)-failed, failed)
+				a.status.Set(fmt.Sprintf("写入元数据：%d 成功，%d 失败", len(photos)-failed, failed))
 			} else {
-				a.status = fmt.Sprintf("写入元数据：%d 张完成", len(photos))
+				a.status.Set(fmt.Sprintf("写入元数据：%d 张完成", len(photos)))
 			}
-			a.refreshUI()
 		})
 	}()
 }
@@ -360,10 +359,10 @@ func (a *app) writeMetadataForSelection() {
 // openExport opens the export dialog with the chosen photos.
 func (a *app) openExport() {
 	if len(a.target()) == 0 {
-		a.status = "先选中照片再导出"
+		a.status.Set("先选中照片再导出")
 		return
 	}
-	a.exportOpen = true
+	a.exportOpen.Set(true)
 }
 
 // toggleFullScreen shows or leaves full screen.
@@ -371,7 +370,7 @@ func (a *app) toggleFullScreen() {
 	if a.win == nil {
 		return
 	}
-	if a.mode != 2 && a.current == "" {
+	if a.mode.Peek() != 2 && a.current.Peek() == "" {
 		if len(a.photos) > 0 {
 			a.openPhoto(a.photos[0].Path)
 		}
@@ -391,8 +390,7 @@ func revealInFinder(path string) {
 	}
 }
 
-// watched is the file watch running for each watched folder, and the lock
-// that keeps the map safe while a scan adds a folder.
+// watched is the file watch running for each watched folder.
 var (
 	watched   = map[string]context.CancelFunc{}
 	watchedMu sync.Mutex
@@ -420,18 +418,16 @@ func (a *app) deleteTag(tag string) {
 		return
 	}
 	a.lib.DeleteTag(tag)
-	if a.nav == "tag:"+tag {
+	if a.nav.Peek() == "tag:"+tag {
 		a.navigate("all")
 	} else {
 		a.viewKey = ""
 	}
 	a.save()
-	a.status = "已删除标签「" + tag + "」"
+	a.status.Set("已删除标签「" + tag + "」")
 }
 
-// confirmRemoveFolder asks before a watched folder is taken out of the
-// library. It is explicit that no file is deleted, says how many favorites
-// the folder keeps in the library, and lets the question be turned off.
+// confirmRemoveFolder asks before a watched folder is taken out of the library.
 func (a *app) confirmRemoveFolder(dir string) {
 	if !a.set.ConfirmUnwatch {
 		a.removeFolder(dir)
@@ -455,13 +451,13 @@ func (a *app) confirmRemoveFolder(dir string) {
 	}
 	if res.CheckboxChecked && a.set.ConfirmUnwatch {
 		a.set.ConfirmUnwatch = false
+		a.confirmUnwatch.Set(false)
 		a.saveSettings()
 	}
 	a.removeFolder(dir)
 }
 
-// favoritesInFolder counts the favorites a folder holds: removing the folder
-// keeps them, so the question can say so.
+// favoritesInFolder counts the favorites a folder holds.
 func (a *app) favoritesInFolder(dir string) int {
 	n := 0
 	for _, p := range a.lib.Snapshot() {
@@ -472,13 +468,11 @@ func (a *app) favoritesInFolder(dir string) int {
 	return n
 }
 
-// removeFolder stops watching a folder and forgets its photos, except the
-// favorites: they stay in the library, since a favorite is a photo the user
-// meant to keep. The files stay on disk and the folder can be imported again.
+// removeFolder stops watching a folder and forgets its photos, except favorites.
 func (a *app) removeFolder(dir string) {
 	kept := a.lib.RemoveFolder(dir)
 	a.unwatchFolder(dir)
-	if a.nav == "folder:"+dir {
+	if a.nav.Peek() == "folder:"+dir {
 		a.navigate("all")
 	} else {
 		a.viewKey = ""
@@ -486,10 +480,10 @@ func (a *app) removeFolder(dir string) {
 	a.save()
 	name := filepath.Base(dir)
 	if kept > 0 {
-		a.status = fmt.Sprintf("已移除文件夹「%s」，%d 张收藏的照片留在资料库里；本地文件没有被删除", name, kept)
+		a.status.Set(fmt.Sprintf("已移除文件夹「%s」，%d 张收藏的照片留在资料库里；本地文件没有被删除", name, kept))
 		return
 	}
-	a.status = "已移除文件夹「" + name + "」，本地文件没有被删除"
+	a.status.Set("已移除文件夹「" + name + "」，本地文件没有被删除")
 }
 
 // unwatchFolder stops the file watch of a folder that left the library.
@@ -502,8 +496,7 @@ func (a *app) unwatchFolder(dir string) {
 	}
 }
 
-// watchFolder watches a folder, so a photo copied or taken into it shows up
-// without the user asking for a scan.
+// watchFolder watches a folder, so new or deleted photos show up automatically.
 func (a *app) watchFolder(dir string) {
 	watchedMu.Lock()
 	if _, running := watched[dir]; running {
@@ -557,23 +550,22 @@ func (a *app) watchFolder(dir string) {
 			if st.Added == 0 && st.Updated == 0 && gone == 0 {
 				continue
 			}
-			a.save()
 			added := st.Added
 			photos := a.lib.Snapshot()
-			mygo.RunOnMain(func() {
+			a.dispatch(func() {
 				a.viewKey = ""
+				a.save()
 				switch {
 				case added > 0 && gone > 0:
-					a.status = fmt.Sprintf("同步 %s：新增 %d 张，移除 %d 张", filepath.Base(dir), added, gone)
+					a.status.Set(fmt.Sprintf("同步 %s：新增 %d 张，移除 %d 张", filepath.Base(dir), added, gone))
 				case added > 0:
-					a.status = fmt.Sprintf("监视 %s：新增 %d 张", filepath.Base(dir), added)
+					a.status.Set(fmt.Sprintf("监视 %s：新增 %d 张", filepath.Base(dir), added))
 				case gone > 0:
-					a.status = fmt.Sprintf("同步 %s：移除 %d 张已删除照片", filepath.Base(dir), gone)
+					a.status.Set(fmt.Sprintf("同步 %s：移除 %d 张已删除照片", filepath.Base(dir), gone))
 				}
 				if added > 0 {
 					a.prewarm(photos)
 				}
-				a.refreshUI()
 			})
 		}
 	}()

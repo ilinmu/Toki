@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,12 +30,17 @@ const (
 )
 
 // reducedMotion reports whether the user asked for reduced motion in desktop preferences.
-func reducedMotion(c *ui.Context) bool {
-	return c != nil && c.Preferences().ReduceMotion
+func reducedMotion() bool {
+	c := ui.Current()
+	if c == nil {
+		return false
+	}
+	return ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
 }
 
 // instantMotion reports whether animations should settle immediately this frame.
-func instantMotion(c *ui.Context) bool {
+func instantMotion() bool {
+	c := ui.Current()
 	return c != nil && c.Instant()
 }
 
@@ -68,8 +74,11 @@ func fadeInLate(p float32) float32 {
 	return clamp01f((p - 0.48) / 0.52)
 }
 
-// relRect converts an element's previous-frame layout bounds into container-local coordinates.
+// relRect converts an element's layout bounds into container-local coordinates.
 func relRect(el ui.Element, container ui.Rect) (ui.Rect, bool) {
+	if !el.Valid() {
+		return ui.Rect{}, false
+	}
 	b := el.LayoutBounds()
 	if b.W <= 0 || b.H <= 0 || container.W <= 0 || container.H <= 0 {
 		return ui.Rect{}, false
@@ -87,10 +96,14 @@ func relRect(el ui.Element, container ui.Rect) (ui.Rect, bool) {
 type pillTrack struct {
 	horizontal   bool
 	activeKey    string
-	rects        map[string]ui.Rect
+	container    ui.Element
+	els          map[string]ui.Element
 	fromRect     ui.Rect
 	toRect       ui.Rect
 	curRect      ui.Rect
+	sx, sy       float32
+	raw          float32
+	reduced      bool
 	startedAt    time.Time
 	duration     time.Duration
 	animating    bool
@@ -101,25 +114,42 @@ func (pt *pillTrack) markKeyboard() {
 	pt.nextKeyboard = true
 }
 
-func (pt *pillTrack) record(key string, el ui.Element, container ui.Rect) {
+func (pt *pillTrack) setContainer(el ui.Element) {
+	pt.container = el
+}
+
+func (pt *pillTrack) register(key string, el ui.Element) {
 	if key == "" {
 		return
 	}
-	r, ok := relRect(el, container)
-	if !ok {
-		return
+	if pt.els == nil {
+		pt.els = make(map[string]ui.Element)
 	}
-	if pt.rects == nil {
-		pt.rects = make(map[string]ui.Rect)
-	}
-	pt.rects[key] = r
+	pt.els[key] = el
+	ui.OnCleanup(func() {
+		if pt.els[key] == el {
+			delete(pt.els, key)
+		}
+	})
 }
 
-func (pt *pillTrack) sync(c *ui.Context, activeKey string) {
+func (pt *pillTrack) rectOf(key string) (ui.Rect, bool) {
+	if key == "" || !pt.container.Valid() {
+		return ui.Rect{}, false
+	}
+	el, ok := pt.els[key]
+	if !ok {
+		return ui.Rect{}, false
+	}
+	return relRect(el, pt.container.LayoutBounds())
+}
+
+func (pt *pillTrack) sync(activeKey string, kick func()) {
+	c := ui.Current()
 	if activeKey == pt.activeKey {
 		pt.nextKeyboard = false
 		if pt.animating {
-			if r, ok := pt.rects[activeKey]; ok && r.W > 0 && r.H > 0 {
+			if r, ok := pt.rectOf(activeKey); ok {
 				pt.toRect = r
 			}
 		}
@@ -130,15 +160,15 @@ func (pt *pillTrack) sync(c *ui.Context, activeKey string) {
 	kb := pt.nextKeyboard
 	pt.nextKeyboard = false
 
-	if activeKey == "" || instantMotion(c) {
+	if activeKey == "" || instantMotion() {
 		pt.animating = false
-		if r, ok := pt.rects[activeKey]; ok {
+		if r, ok := pt.rectOf(activeKey); ok {
 			pt.curRect = r
 		}
 		return
 	}
-	newR, hasNew := pt.rects[activeKey]
-	if !hasNew || newR.W <= 0 || newR.H <= 0 {
+	newR, hasNew := pt.rectOf(activeKey)
+	if !hasNew {
 		pt.animating = false
 		return
 	}
@@ -148,7 +178,7 @@ func (pt *pillTrack) sync(c *ui.Context, activeKey string) {
 		startR = pt.curRect
 		hasStart = true
 	} else if oldKey != "" {
-		if r, ok := pt.rects[oldKey]; ok && r.W > 0 && r.H > 0 {
+		if r, ok := pt.rectOf(oldKey); ok {
 			startR = r
 			hasStart = true
 		}
@@ -165,74 +195,59 @@ func (pt *pillTrack) sync(c *ui.Context, activeKey string) {
 	pt.fromRect = startR
 	pt.toRect = newR
 	pt.curRect = startR
-	pt.startedAt = c.Now()
+	pt.sx, pt.sy = 1, 1
+	pt.raw = 0
+	pt.reduced = reducedMotion()
+	if c != nil {
+		pt.startedAt = c.Now()
+	} else {
+		pt.startedAt = time.Now()
+	}
 	pt.duration = dur
 	pt.animating = true
-}
-
-// willDraw reports whether the capsule is actively animating this frame.
-// When resting, each control draws its own native resting background so idle
-// frames remain pixel-identical to the un-animated UI.
-func (pt *pillTrack) willDraw() bool {
-	return pt.animating && pt.activeKey != "" && pt.toRect.W > 0 && pt.toRect.H > 0
-}
-
-// draw renders the shared selection capsule behind siblings (ZIndex(-1)) while animating.
-// Call draw at the end of the container's Children only when willDraw() was true.
-func (pt *pillTrack) draw(c *ui.Context, bg, border ui.Color, borderW, radius float32) bool {
-	if !pt.willDraw() {
-		return false
+	if kick != nil {
+		kick()
 	}
+}
 
-	now := c.Now()
+func (pt *pillTrack) step(now time.Time, instant, reduced bool) (wasActive, stillRunning bool) {
+	if !pt.animating {
+		return false, false
+	}
+	pt.reduced = reduced
 	if pt.startedAt.IsZero() {
 		pt.startedAt = now
 	}
 	dur := pt.duration
-	if reducedMotion(c) {
+	if reduced {
 		dur = durReduceMotion
 	}
 	p := float32(now.Sub(pt.startedAt)) / float32(dur)
-	if p >= 1 || instantMotion(c) {
+	if p >= 1 || instant {
 		pt.animating = false
+		pt.raw = 1
 		r := pt.toRect
-		if latest, ok := pt.rects[pt.activeKey]; ok && latest.W > 0 && latest.H > 0 {
+		if latest, ok := pt.rectOf(pt.activeKey); ok {
 			r = latest
 		}
 		pt.curRect = r
-		b := ui.Box(c.Key("pill-track")).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
-			Background(bg).ZIndex(-1).IgnoreInput(true).AccessHidden(true)
-		if borderW > 0 {
-			b.Border(borderW, border)
-		}
-		return true
+		pt.sx, pt.sy = 1, 1
+		return true, false
 	}
-
 	p = clamp01f(p)
-	c.AnimationFrame()
-
-	if reducedMotion(c) {
-		outB := ui.Box(c.Key("pill-track-out")).Absolute().Left(pt.fromRect.X).Top(pt.fromRect.Y).
-			Size(pt.fromRect.W, pt.fromRect.H).Radius(radius).Background(bg).
-			Opacity(1 - p).ZIndex(-1).IgnoreInput(true).AccessHidden(true)
-		inB := ui.Box(c.Key("pill-track")).Absolute().Left(pt.toRect.X).Top(pt.toRect.Y).
-			Size(pt.toRect.W, pt.toRect.H).Radius(radius).Background(bg).
-			Opacity(p).ZIndex(-1).IgnoreInput(true).AccessHidden(true)
-		if borderW > 0 {
-			outB.Border(borderW, border)
-			inB.Border(borderW, border)
-		}
+	pt.raw = p
+	if reduced {
 		pt.curRect = pt.toRect
-		return true
+		pt.sx, pt.sy = 1, 1
+		return true, true
 	}
-
 	leadT := motionEase(clamp01f(p * 1.28))
 	trailT := motionEase(clamp01f((p - 0.14) / 0.86))
 	eased := motionEase(p)
 	compress := float32(1.0 - 0.15*math.Sin(math.Pi*float64(p)))
 
 	var r ui.Rect
-	var sx, sy float32 = 1, 1
+	sx, sy := float32(1), float32(1)
 	if pt.horizontal {
 		forward := pt.toRect.X >= pt.fromRect.X
 		var left, right float32
@@ -276,15 +291,68 @@ func (pt *pillTrack) draw(c *ui.Context, bg, border ui.Color, borderW, radius fl
 		}
 		sx = compress
 	}
-
 	pt.curRect = r
-	b := ui.Box(c.Key("pill-track")).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(radius).
-		Background(bg).TransformOrigin(0.5, 0.5).Scale(sx, sy).
-		ZIndex(-1).IgnoreInput(true).AccessHidden(true)
+	pt.sx, pt.sy = sx, sy
+	return true, true
+}
+
+// willDraw reports whether the capsule is actively animating.
+func (pt *pillTrack) willDraw() bool {
+	return pt.animating && pt.activeKey != "" && pt.toRect.W > 0 && pt.toRect.H > 0
+}
+
+// view mounts the reactive capsule overlay behind siblings (ZIndex(-1)) while animating.
+func (pt *pillTrack) view(tick *ui.Signal[uint64], bg, border s.Color, borderW, radius float32) {
+	borderAttr := s.Attr{}
 	if borderW > 0 {
-		b.Border(borderW, border)
+		borderAttr = s.Of(s.BorderWidth(borderW), s.BorderColor(border))
 	}
-	return true
+	ui.Show(func() bool {
+		_ = tick.Get()
+		return pt.willDraw()
+	}, func() {
+		ui.Show(func() bool {
+			_ = tick.Get()
+			return pt.reduced
+		}, func() {
+			ui.Box().Key("pill-track-out").Style(
+				s.Position(s.Absolute),
+				s.Left(func() s.Length { _ = tick.Get(); return s.Offset(pt.fromRect.X) }),
+				s.Top(func() s.Length { _ = tick.Get(); return s.Offset(pt.fromRect.Y) }),
+				s.Width(func() s.Length { _ = tick.Get(); return s.Px(pt.fromRect.W) }),
+				s.Height(func() s.Length { _ = tick.Get(); return s.Px(pt.fromRect.H) }),
+				s.Radius(radius), s.Background(bg), borderAttr, s.ZIndex(-1),
+				ui.LiveOpacity(func() float32 { _ = tick.Get(); return 1 - pt.raw }),
+			).IgnoreInput(true).AccessHidden(true)
+			ui.Box().Key("pill-track").Style(
+				s.Position(s.Absolute),
+				s.Left(func() s.Length { _ = tick.Get(); return s.Offset(pt.toRect.X) }),
+				s.Top(func() s.Length { _ = tick.Get(); return s.Offset(pt.toRect.Y) }),
+				s.Width(func() s.Length { _ = tick.Get(); return s.Px(pt.toRect.W) }),
+				s.Height(func() s.Length { _ = tick.Get(); return s.Px(pt.toRect.H) }),
+				s.Radius(radius), s.Background(bg), borderAttr, s.ZIndex(-1),
+				ui.LiveOpacity(func() float32 { _ = tick.Get(); return pt.raw }),
+			).IgnoreInput(true).AccessHidden(true)
+		}, func() {
+			ui.Box().Key("pill-track").Style(
+				s.Position(s.Absolute),
+				s.Left(func() s.Length { _ = tick.Get(); return s.Offset(pt.curRect.X) }),
+				s.Top(func() s.Length { _ = tick.Get(); return s.Offset(pt.curRect.Y) }),
+				s.Width(func() s.Length { _ = tick.Get(); return s.Px(pt.curRect.W) }),
+				s.Height(func() s.Length { _ = tick.Get(); return s.Px(pt.curRect.H) }),
+				s.Radius(radius), s.Background(bg), borderAttr, s.ZIndex(-1),
+				ui.LivePose(func() s.Transform {
+					_ = tick.Get()
+					return s.Transform{
+						ScaleX:  pt.sx,
+						ScaleY:  pt.sy,
+						OriginX: s.Frac(0.5),
+						OriginY: s.Frac(0.5),
+					}
+				}),
+			).IgnoreInput(true).AccessHidden(true)
+		})
+	})
 }
 
 // heroTransition tracks card <-> viewer or card <-> one-up continuous geometry transitions.
@@ -298,9 +366,11 @@ type heroTransition struct {
 	toRadius   float32
 	startedAt  time.Time
 	duration   time.Duration
+	raw        float32
+	eased      float32
 }
 
-func (h *heroTransition) startOpen(path string, from ui.Rect, fromRad, toRad float32, keyboard bool) {
+func (h *heroTransition) startOpen(path string, from ui.Rect, fromRad, toRad float32, keyboard bool, now time.Time) {
 	dur := durExpandMouse
 	if keyboard {
 		dur = durExpandKey
@@ -313,11 +383,12 @@ func (h *heroTransition) startOpen(path string, from ui.Rect, fromRad, toRad flo
 		curRect:    from,
 		fromRadius: fromRad,
 		toRadius:   toRad,
+		startedAt:  now,
 		duration:   dur,
 	}
 }
 
-func (h *heroTransition) startClose(path string, from ui.Rect, fromRad, toRad float32, keyboard bool) {
+func (h *heroTransition) startClose(path string, from ui.Rect, fromRad, toRad float32, keyboard bool, now time.Time) {
 	dur := durExpandMouse
 	if keyboard {
 		dur = durExpandKey
@@ -330,37 +401,41 @@ func (h *heroTransition) startClose(path string, from ui.Rect, fromRad, toRad fl
 		curRect:    from,
 		fromRadius: fromRad,
 		toRadius:   toRad,
+		startedAt:  now,
 		duration:   dur,
 	}
 }
 
-func (h *heroTransition) progress(c *ui.Context) (raw, eased float32, done bool) {
+func (h *heroTransition) step(now time.Time, instant, reduced bool) (wasActive, stillRunning bool) {
 	if !h.active {
-		return 1, 1, true
+		return false, false
 	}
-	if instantMotion(c) {
+	if instant {
 		h.active = false
-		return 1, 1, true
+		h.raw, h.eased = 1, 1
+		return true, false
 	}
-	now := c.Now()
 	if h.startedAt.IsZero() {
 		h.startedAt = now
 	}
 	dur := h.duration
-	if reducedMotion(c) {
+	if reduced {
 		dur = durReduceMotion
 	}
 	if dur <= 0 {
 		h.active = false
-		return 1, 1, true
+		h.raw, h.eased = 1, 1
+		return true, false
 	}
-	raw = clamp01f(float32(now.Sub(h.startedAt)) / float32(dur))
+	raw := clamp01f(float32(now.Sub(h.startedAt)) / float32(dur))
 	if raw >= 1 {
 		h.active = false
-		return 1, 1, true
+		h.raw, h.eased = 1, 1
+		return true, false
 	}
-	c.AnimationFrame()
-	return raw, motionEase(raw), false
+	h.raw = raw
+	h.eased = motionEase(raw)
+	return true, true
 }
 
 // viewerStepAnim drives directional photo stepping inside the lightbox and one-up views.
@@ -370,9 +445,11 @@ type viewerStepAnim struct {
 	prevPath  string
 	startedAt time.Time
 	duration  time.Duration
+	raw       float32
+	eased     float32
 }
 
-func (s *viewerStepAnim) start(prevPath string, dir int, keyboard bool) {
+func (st *viewerStepAnim) start(prevPath string, dir int, keyboard bool, now time.Time) {
 	if prevPath == "" {
 		return
 	}
@@ -380,41 +457,45 @@ func (s *viewerStepAnim) start(prevPath string, dir int, keyboard bool) {
 	if keyboard {
 		dur = durViewerStepKey
 	}
-	*s = viewerStepAnim{
-		active:   true,
-		dir:      dir,
-		prevPath: prevPath,
-		duration: dur,
+	*st = viewerStepAnim{
+		active:    true,
+		dir:       dir,
+		prevPath:  prevPath,
+		startedAt: now,
+		duration:  dur,
 	}
 }
 
-func (s *viewerStepAnim) progress(c *ui.Context) (raw, eased float32, done bool) {
-	if !s.active {
-		return 1, 1, true
+func (st *viewerStepAnim) step(now time.Time, instant, reduced bool) (wasActive, stillRunning bool) {
+	if !st.active {
+		return false, false
 	}
-	if instantMotion(c) {
-		s.active = false
-		return 1, 1, true
+	if instant {
+		st.active = false
+		st.raw, st.eased = 1, 1
+		return true, false
 	}
-	now := c.Now()
-	if s.startedAt.IsZero() {
-		s.startedAt = now
+	if st.startedAt.IsZero() {
+		st.startedAt = now
 	}
-	dur := s.duration
-	if reducedMotion(c) {
+	dur := st.duration
+	if reduced {
 		dur = durReduceMotion
 	}
 	if dur <= 0 {
-		s.active = false
-		return 1, 1, true
+		st.active = false
+		st.raw, st.eased = 1, 1
+		return true, false
 	}
-	raw = clamp01f(float32(now.Sub(s.startedAt)) / float32(dur))
+	raw := clamp01f(float32(now.Sub(st.startedAt)) / float32(dur))
 	if raw >= 1 {
-		s.active = false
-		return 1, 1, true
+		st.active = false
+		st.raw, st.eased = 1, 1
+		return true, false
 	}
-	c.AnimationFrame()
-	return raw, motionEase(raw), false
+	st.raw = raw
+	st.eased = motionEase(raw)
+	return true, true
 }
 
 // reflowGhost holds a card leaving the visible viewport during a library reflow.
@@ -437,12 +518,53 @@ type flowReflowState struct {
 	startedAt     time.Time
 	duration      time.Duration
 	nextKeyboard  bool
+	raw           float32
+	eased         float32
+}
+
+func (rf *flowReflowState) step(now time.Time, instant, reduced bool) (wasActive, stillRunning bool) {
+	if !rf.active {
+		return false, false
+	}
+	if instant {
+		rf.active = false
+		rf.exiting = nil
+		rf.raw, rf.eased = 1, 1
+		return true, false
+	}
+	if rf.startedAt.IsZero() {
+		rf.startedAt = now
+	}
+	dur := rf.duration
+	if reduced {
+		dur = durReduceMotion
+	}
+	if dur <= 0 {
+		rf.active = false
+		rf.exiting = nil
+		rf.raw, rf.eased = 1, 1
+		return true, false
+	}
+	raw := clamp01f(float32(now.Sub(rf.startedAt)) / float32(dur))
+	if raw >= 1 {
+		rf.active = false
+		rf.exiting = nil
+		rf.raw, rf.eased = 1, 1
+		return true, false
+	}
+	rf.raw = raw
+	if rf.sizeChange {
+		rf.eased = motionEase(raw)
+	} else {
+		rf.eased = reflowEase(raw)
+	}
+	return true, true
 }
 
 // heroBitmap returns an already-cached bitmap for p without triggering heavy
 // full-resolution decodes during active hero open/close animation frames.
-func (a *app) heroBitmap(c *ui.Context, p *Photo, want int) (*ui.Bitmap, bool) {
-	if b := a.gifFrame(c, p, want); b != nil {
+func (a *app) heroBitmap(p *Photo, want int) (*ui.Bitmap, bool) {
+	if b := a.gifFrame(p, want); b != nil {
 		return b, true
 	}
 	st := a.viewEdit(p)
@@ -455,15 +577,31 @@ func (a *app) heroBitmap(c *ui.Context, p *Photo, want int) (*ui.Bitmap, bool) {
 	return a.previewBitmap(p, want)
 }
 
-func (a *app) recordPhotoRect(path string, el ui.Element) {
-	r := el.LayoutBounds()
-	if r.W <= 0 || r.H <= 0 {
-		return
+// registerPhotoEl remembers the mounted picture box of path so hero transitions
+// can read its live screen bounds on demand.
+func (a *app) registerPhotoEl(path string, el ui.Element) {
+	if a.photoEls == nil {
+		a.photoEls = make(map[string]ui.Element)
 	}
-	if a.photoRects == nil {
-		a.photoRects = make(map[string]ui.Rect)
+	a.photoEls[path] = el
+	ui.OnCleanup(func() {
+		if a.photoEls[path] == el {
+			delete(a.photoEls, path)
+		}
+	})
+}
+
+// photoRect returns the live screen bounds of a card's picture box, if mounted.
+func (a *app) photoRect(path string) (ui.Rect, bool) {
+	if el, ok := a.photoEls[path]; ok && el.Valid() {
+		if r := el.LayoutBounds(); r.W > 0 && r.H > 0 {
+			return r, true
+		}
 	}
-	a.photoRects[path] = r
+	if r, ok := a.photoRects[path]; ok && r.W > 0 && r.H > 0 {
+		return r, true
+	}
+	return ui.Rect{}, false
 }
 
 func (a *app) photoByPath(path string) *Photo {
@@ -483,7 +621,7 @@ func (a *app) photoByPath(path string) *Photo {
 
 func (a *app) setModalOrigin(el ui.Element, keyboard bool) {
 	a.modalKeyboard = keyboard
-	if keyboard {
+	if keyboard || !el.Valid() {
 		a.modalOrigin = ui.Rect{}
 		return
 	}
@@ -495,177 +633,266 @@ func (a *app) setModalOrigin(el ui.Element, keyboard bool) {
 }
 
 // modalContainer wraps modal content with a control-anchored expand/collapse transition.
-func (a *app) modalContainer(c *ui.Context, key string, width float32, fn func()) {
-	col := ui.Column(c).Key(key).Width(width).Gap(10)
+func (a *app) modalContainer(key string, width float32, fn func()) {
+	c := ui.Current()
+	attrs := []s.Attr{s.Width(width), s.Gap(10)}
 	if a.hasRendered {
 		dur := durPanelMouse
 		if a.modalKeyboard {
 			dur = durPanelKey
 		}
 		var ox, oy float32 = 0, -10
-		if !a.modalKeyboard && a.modalOrigin.W > 0 && a.modalOrigin.H > 0 {
-			winW, winH := c.Size()
-			ox = clamp32((a.modalOrigin.X+a.modalOrigin.W/2)-winW/2, -180, 180)
-			oy = clamp32((a.modalOrigin.Y+a.modalOrigin.H/2)-winH/2, -140, 140)
+		if !a.modalKeyboard && a.modalOrigin.W > 0 && a.modalOrigin.H > 0 && c != nil {
+			sz := c.Size().Peek()
+			ox = clamp32((a.modalOrigin.X+a.modalOrigin.W/2)-sz.Width/2, -180, 180)
+			oy = clamp32((a.modalOrigin.Y+a.modalOrigin.H/2)-sz.Height/2, -140, 140)
 		}
-		col = col.Transition(ui.ElementTransition{
-			Duration:     dur,
-			Ease:         motionEase,
-			Enter:        &ui.Motion{X: ox, Y: oy, Scale: 0.92, Opacity: 0},
-			Exit:         &ui.Motion{X: ox * 0.6, Y: oy * 0.6, Scale: 0.95, Opacity: 0},
-			ExitDuration: 160 * time.Millisecond,
-		})
+		attrs = append(attrs,
+			s.Enter(s.X(ox), s.Y(oy), s.Scale(0.92), s.Opacity(0)),
+			s.Exit(s.X(ox*0.6), s.Y(oy*0.6), s.Scale(0.95), s.Opacity(0)),
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: dur, Ease: motionEase},
+				Pose:         true,
+				Opacity:      true,
+				ExitDuration: 160 * time.Millisecond,
+			}),
+		)
 	}
-	col.Children(fn)
+	ui.Column().Key(key).Style(attrs...).Children(fn)
 }
 
 func (a *app) openPhotoFrom(path string, keyboard bool) {
 	var src ui.Rect
 	if a.oneUpHero.active && a.oneUpHero.closing && a.oneUpHero.curRect.W > 0 {
 		src = a.oneUpHero.curRect
-	} else if r, ok := a.photoRects[path]; ok && r.W > 0 {
+	} else if r, ok := a.photoRect(path); ok {
 		src = r
 	}
-	a.current = path
-	a.mode = 2
-	a.editOpen = false
+	a.current.Set(path)
+	a.mode.Set(2)
+	a.editOpen.Set(false)
 	a.oneUpStep = viewerStepAnim{}
 	if a.hasRendered && src.W > 0 && src.H > 0 {
-		a.oneUpHero.startOpen(path, src, 4, 0, keyboard)
+		a.oneUpHero.startOpen(path, src, 4, 0, keyboard, a.now())
+		a.kickAnim()
 	} else {
 		a.oneUpHero.active = false
 	}
 }
 
 func (a *app) closeOneUp(keyboard bool) {
-	closingPath := a.current
+	closingPath := a.current.Peek()
 	startRect := a.oneUpDispRect
 	if a.oneUpHero.active && !a.oneUpHero.closing && a.oneUpHero.curRect.W > 0 {
 		startRect = a.oneUpHero.curRect
 	}
-	a.mode = 0
-	a.editOpen = false
+	a.mode.Set(0)
+	a.editOpen.Set(false)
 	a.draftFor = ""
 	a.oneUpStep = viewerStepAnim{}
 	if a.hasRendered && startRect.W > 0 && startRect.H > 0 && closingPath != "" {
-		a.oneUpHero.startClose(closingPath, startRect, 0, 4, keyboard)
+		a.oneUpHero.startClose(closingPath, startRect, 0, 4, keyboard, a.now())
+		a.kickAnim()
 	} else {
 		a.oneUpHero.active = false
 	}
 }
 
-func (a *app) lightboxCloseOverlay(c *ui.Context) {
-	if !a.lightHero.active || !a.lightHero.closing || a.lightbox {
-		return
-	}
-	raw, eased, done := a.lightHero.progress(c)
-	if done {
-		return
-	}
-	p := a.photoByPath(a.lightHero.path)
-	if p == nil {
-		a.lightHero.active = false
-		return
-	}
-	w, h := c.Size()
-	bmp, ready := a.heroBitmap(c, p, previewFor(w, h, 1))
-	from := a.lightHero.fromRect
+func (a *app) lightboxCloseOverlay() {
+	c := ui.Current()
+	size := c.Size()
+	ui.Show(func() bool {
+		_ = a.animTick.Get()
+		return a.lightHero.active && a.lightHero.closing && !a.lightbox.Get()
+	}, func() {
+		path := a.lightHero.path
+		p := a.photoByPath(path)
+		if p == nil {
+			return
+		}
+		from := a.lightHero.fromRect
 
-	bgOp := fadeOutEarly(raw)
-	if reducedMotion(c) {
-		bgOp = 1 - raw
-	}
-	ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).
-		Background(viewerBgColor.Alpha(bgOp)).
-		IgnoreInput(true).AccessHidden(true).Children(func() {
-		if !ready {
-			return
-		}
-		if reducedMotion(c) {
-			ui.Image(c, bmp).Absolute().Left(from.X).Top(from.Y).
-				Size(from.W, from.H).Opacity(1 - raw)
-			a.lightHero.curRect = from
-			return
-		}
-		targetRect, hasTarget := a.photoRects[a.lightHero.path]
-		hasVisibleTarget := hasTarget && targetRect.W > 0 && targetRect.H > 0 &&
-			targetRect.Y+targetRect.H > titlebarHeight &&
-			targetRect.Y < h-statusbarHeight
-		if hasVisibleTarget {
-			cur := rectLerp(from, targetRect, eased)
-			rad := lerp32(a.lightHero.fromRadius, a.lightHero.toRadius, eased)
-			a.lightHero.curRect = cur
-			ui.Box(c).Absolute().Left(cur.X).Top(cur.Y).Size(cur.W, cur.H).
-				Radius(rad).Clip().Children(func() {
-				ui.Image(c, bmp).Fit(ui.Cover).Fill()
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0),
+			s.Width(func() s.Length { return s.Px(size.Get().Width) }),
+			s.Height(func() s.Length { return s.Px(size.Get().Height) }),
+			s.Background(func() s.Color {
+				_ = a.animTick.Get()
+				bgOp := fadeOutEarly(a.lightHero.raw)
+				if reducedMotion() {
+					bgOp = 1 - a.lightHero.raw
+				}
+				return viewerBgColor.Alpha(bgOp)
+			}),
+		).IgnoreInput(true).AccessHidden(true).Children(func() {
+			bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+				_ = a.thumbRev.Get()
+				sz := size.Get()
+				b, _ := a.heroBitmap(p, previewFor(sz.Width, sz.Height, 1))
+				return b
+			}, func(x, y *ui.Bitmap) bool { return x == y })
+
+			ui.Show(func() bool { return bmpMemo.Get() != nil }, func() {
+				reduced := reducedMotion()
+				targetRect, hasTarget := a.photoRect(path)
+				winH := size.Peek().Height
+				hasVisibleTarget := !reduced && hasTarget && targetRect.W > 0 && targetRect.H > 0 &&
+					targetRect.Y+targetRect.H > titlebarHeight &&
+					targetRect.Y < winH-statusbarHeight
+
+				if reduced {
+					ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Style(
+						s.Position(s.Absolute), s.Left(from.X), s.Top(from.Y), s.Width(from.W), s.Height(from.H),
+						ui.LiveOpacity(func() float32 {
+							_ = a.animTick.Get()
+							a.lightHero.curRect = from
+							return 1 - a.lightHero.raw
+						}),
+					)
+				} else if hasVisibleTarget {
+					ui.Box().Style(
+						s.Position(s.Absolute),
+						s.Left(func() s.Length {
+							_ = a.animTick.Get()
+							cur := rectLerp(from, targetRect, a.lightHero.eased)
+							a.lightHero.curRect = cur
+							return s.Offset(cur.X)
+						}),
+						s.Top(func() s.Length {
+							_ = a.animTick.Get()
+							cur := rectLerp(from, targetRect, a.lightHero.eased)
+							return s.Offset(cur.Y)
+						}),
+						s.Width(func() s.Length {
+							_ = a.animTick.Get()
+							cur := rectLerp(from, targetRect, a.lightHero.eased)
+							return s.Px(cur.W)
+						}),
+						s.Height(func() s.Length {
+							_ = a.animTick.Get()
+							cur := rectLerp(from, targetRect, a.lightHero.eased)
+							return s.Px(cur.H)
+						}),
+						s.Radius(func() float32 {
+							_ = a.animTick.Get()
+							return lerp32(a.lightHero.fromRadius, a.lightHero.toRadius, a.lightHero.eased)
+						}),
+						s.Overflow(s.Clip),
+					).Children(func() {
+						ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
+				} else {
+					ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Style(
+						s.Position(s.Absolute), s.Left(from.X), s.Top(from.Y), s.Width(from.W), s.Height(from.H),
+						s.Radius(func() float32 { _ = a.animTick.Get(); return 4 * a.lightHero.eased }),
+						ui.LiveOpacity(func() float32 {
+							_ = a.animTick.Get()
+							a.lightHero.curRect = from
+							return 1 - a.lightHero.raw
+						}),
+						ui.LivePose(func() s.Transform {
+							_ = a.animTick.Get()
+							sc := lerp32(1, 0.86, a.lightHero.eased)
+							return s.Transform{Scale: sc, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+						}),
+					)
+				}
 			})
-		} else {
-			s := lerp32(1, 0.86, eased)
-			op := 1 - raw
-			a.lightHero.curRect = from
-			ui.Image(c, bmp).Absolute().Left(from.X).Top(from.Y).Size(from.W, from.H).
-				TransformOrigin(0.5, 0.5).Scale(s, s).Radius(4 * eased).Opacity(op)
-		}
+		})
 	})
 }
 
-func (a *app) oneUpCloseOverlay(c *ui.Context) {
-	if !a.oneUpHero.active || !a.oneUpHero.closing || a.mode == 2 {
-		return
-	}
-	raw, eased, done := a.oneUpHero.progress(c)
-	if done {
-		return
-	}
-	p := a.photoByPath(a.oneUpHero.path)
-	if p == nil {
-		a.oneUpHero.active = false
-		return
-	}
-	box := c.Resolve(a.contentBoxRef).LayoutBounds()
-	if box.W <= 0 || box.H <= 0 {
-		return
-	}
-	bmp, ready := a.photoBitmap(c, p, previewFor(box.W, box.H, 1))
-	if !ready {
-		return
-	}
-	from := a.oneUpHero.fromRect
-	fromLocal := ui.Rect{X: from.X - box.X, Y: from.Y - box.Y, W: from.W, H: from.H}
-	if reducedMotion(c) {
-		ui.Image(c, bmp).Absolute().Left(fromLocal.X).Top(fromLocal.Y).
-			Size(fromLocal.W, fromLocal.H).Opacity(1 - raw).
-			IgnoreInput(true).AccessHidden(true)
-		a.oneUpHero.curRect = from
-		return
-	}
-	targetRect, hasTarget := a.photoRects[a.oneUpHero.path]
-	hasVisibleTarget := hasTarget && targetRect.W > 0 && targetRect.H > 0 &&
-		targetRect.Y+targetRect.H > box.Y && targetRect.Y < box.Y+box.H
-	if hasVisibleTarget {
-		dstLocal := ui.Rect{
-			X: targetRect.X - box.X,
-			Y: targetRect.Y - box.Y,
-			W: targetRect.W,
-			H: targetRect.H,
+func (a *app) oneUpCloseOverlay() {
+	ui.Show(func() bool {
+		_ = a.animTick.Get()
+		return a.oneUpHero.active && a.oneUpHero.closing && a.mode.Get() != 2
+	}, func() {
+		path := a.oneUpHero.path
+		p := a.photoByPath(path)
+		if p == nil || !a.contentBoxEl.Valid() {
+			return
 		}
-		curLocal := rectLerp(fromLocal, dstLocal, eased)
-		rad := lerp32(a.oneUpHero.fromRadius, a.oneUpHero.toRadius, eased)
-		a.oneUpHero.curRect = ui.Rect{
-			X: box.X + curLocal.X,
-			Y: box.Y + curLocal.Y,
-			W: curLocal.W,
-			H: curLocal.H,
+		box := a.contentBoxEl.LayoutBounds()
+		if box.W <= 0 || box.H <= 0 {
+			return
 		}
-		ui.Box(c).Absolute().Left(curLocal.X).Top(curLocal.Y).Size(curLocal.W, curLocal.H).
-			Radius(rad).Clip().IgnoreInput(true).AccessHidden(true).Children(func() {
-			ui.Image(c, bmp).Fit(ui.Cover).Fill()
+		bmpMemo := ui.NewMemoFunc(func() *ui.Bitmap {
+			_ = a.thumbRev.Get()
+			b, _ := a.photoBitmap(p, previewFor(box.W, box.H, 1))
+			return b
+		}, func(x, y *ui.Bitmap) bool { return x == y })
+
+		ui.Show(func() bool { return bmpMemo.Get() != nil }, func() {
+			from := a.oneUpHero.fromRect
+			fromLocal := ui.Rect{X: from.X - box.X, Y: from.Y - box.Y, W: from.W, H: from.H}
+			reduced := reducedMotion()
+			targetRect, hasTarget := a.photoRect(path)
+			hasVisibleTarget := !reduced && hasTarget && targetRect.W > 0 && targetRect.H > 0 &&
+				targetRect.Y+targetRect.H > box.Y && targetRect.Y < box.Y+box.H
+
+			if reduced {
+				ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Style(
+					s.Position(s.Absolute), s.Left(fromLocal.X), s.Top(fromLocal.Y), s.Width(fromLocal.W), s.Height(fromLocal.H),
+					ui.LiveOpacity(func() float32 {
+						_ = a.animTick.Get()
+						a.oneUpHero.curRect = from
+						return 1 - a.oneUpHero.raw
+					}),
+				).IgnoreInput(true).AccessHidden(true)
+			} else if hasVisibleTarget {
+				dstLocal := ui.Rect{
+					X: targetRect.X - box.X,
+					Y: targetRect.Y - box.Y,
+					W: targetRect.W,
+					H: targetRect.H,
+				}
+				ui.Box().Style(
+					s.Position(s.Absolute),
+					s.Left(func() s.Length {
+						_ = a.animTick.Get()
+						curLocal := rectLerp(fromLocal, dstLocal, a.oneUpHero.eased)
+						a.oneUpHero.curRect = ui.Rect{X: box.X + curLocal.X, Y: box.Y + curLocal.Y, W: curLocal.W, H: curLocal.H}
+						return s.Offset(curLocal.X)
+					}),
+					s.Top(func() s.Length {
+						_ = a.animTick.Get()
+						curLocal := rectLerp(fromLocal, dstLocal, a.oneUpHero.eased)
+						return s.Offset(curLocal.Y)
+					}),
+					s.Width(func() s.Length {
+						_ = a.animTick.Get()
+						curLocal := rectLerp(fromLocal, dstLocal, a.oneUpHero.eased)
+						return s.Px(curLocal.W)
+					}),
+					s.Height(func() s.Length {
+						_ = a.animTick.Get()
+						curLocal := rectLerp(fromLocal, dstLocal, a.oneUpHero.eased)
+						return s.Px(curLocal.H)
+					}),
+					s.Radius(func() float32 {
+						_ = a.animTick.Get()
+						return lerp32(a.oneUpHero.fromRadius, a.oneUpHero.toRadius, a.oneUpHero.eased)
+					}),
+					s.Overflow(s.Clip),
+				).IgnoreInput(true).AccessHidden(true).Children(func() {
+					ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
+			} else {
+				ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Style(
+					s.Position(s.Absolute), s.Left(fromLocal.X), s.Top(fromLocal.Y), s.Width(fromLocal.W), s.Height(fromLocal.H),
+					s.Radius(func() float32 { _ = a.animTick.Get(); return 4 * a.oneUpHero.eased }),
+					ui.LiveOpacity(func() float32 {
+						_ = a.animTick.Get()
+						a.oneUpHero.curRect = from
+						return 1 - a.oneUpHero.raw
+					}),
+					ui.LivePose(func() s.Transform {
+						_ = a.animTick.Get()
+						sc := lerp32(1, 0.88, a.oneUpHero.eased)
+						return s.Transform{Scale: sc, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+					}),
+				).IgnoreInput(true).AccessHidden(true)
+			}
 		})
-	} else {
-		s := lerp32(1, 0.88, eased)
-		a.oneUpHero.curRect = from
-		ui.Image(c, bmp).Absolute().Left(fromLocal.X).Top(fromLocal.Y).Size(fromLocal.W, fromLocal.H).
-			TransformOrigin(0.5, 0.5).Scale(s, s).Radius(4 * eased).Opacity(1 - raw).
-			IgnoreInput(true).AccessHidden(true)
-	}
+	})
 }

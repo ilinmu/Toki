@@ -141,7 +141,7 @@ func TestLightboxRenders(t *testing.T) {
 	a.rebuild()
 
 	a.openLightbox(path)
-	if !a.lightbox {
+	if !a.lightbox.Peek() {
 		t.Fatal("the lightbox did not open")
 	}
 	view := ui.NewTester(a.view, 1180, 760)
@@ -158,7 +158,7 @@ func TestLightboxRenders(t *testing.T) {
 	// Esc, through the view, closes it again.
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if a.lightbox {
+	if a.lightbox.Peek() {
 		t.Fatal("Escape did not close the lightbox")
 	}
 	back := ui.NewTester(a.view, 1180, 760)
@@ -200,14 +200,13 @@ func TestLightboxDoubleClickOpensIt(t *testing.T) {
 	if !ok {
 		t.Fatalf("the thumbnail is not on the screen: %q", view.Texts())
 	}
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	view.ClickCount(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2}, 2)
 	view.Frame()
-	if !a.lightbox {
+	if !a.lightbox.Peek() {
 		t.Fatal("a double click did not open the lightbox")
 	}
-	if a.current != filepath.Join(dir, "double.png") {
-		t.Fatalf("the lightbox shows %q", a.current)
+	if a.current.Peek() != filepath.Join(dir, "double.png") {
+		t.Fatalf("the lightbox shows %q", a.current.Peek())
 	}
 }
 
@@ -225,7 +224,7 @@ func TestWheelZoomsTheLightbox(t *testing.T) {
 		t.Fatalf("a fresh lightbox is zoomed %v, want 1", a.lightZoom)
 	}
 	// A notch up over the middle of the picture enlarges it.
-	view.Wheel(500, 350, 0, -1)
+	view.Wheel(ui.Point{X: 500, Y: 350}, 0, -1, false, 0)
 	view.Frame()
 	if a.lightZoom <= 1 {
 		t.Fatalf("the wheel did not zoom in: %v", a.lightZoom)
@@ -234,7 +233,7 @@ func TestWheelZoomsTheLightbox(t *testing.T) {
 	// And down again, below the fit: a photo can be shown smaller than the
 	// area, down to the smallest zoom.
 	for i := 0; i < 3; i++ {
-		view.Wheel(500, 350, 0, 1)
+		view.Wheel(ui.Point{X: 500, Y: 350}, 0, 1, false, 0)
 		view.Frame()
 	}
 	if a.lightZoom >= first {
@@ -289,15 +288,15 @@ func TestClickingAThumbnailChoosesIt(t *testing.T) {
 	if !ok {
 		t.Fatalf("no thumbnail: %q", view.Texts())
 	}
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	view.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	view.Frame()
-	if a.current != first {
-		t.Fatalf("a click chose %q, want %q", a.current, first)
+	if a.current.Peek() != first {
+		t.Fatalf("a click chose %q, want %q", a.current.Peek(), first)
 	}
-	if !a.sel.Has(first) || a.sel.Len() != 1 {
-		t.Fatalf("a click did not choose it for batch actions: %d chosen", a.sel.Len())
+	if !a.sel.PeekHas(first) || a.sel.PeekLen() != 1 {
+		t.Fatalf("a click did not choose it for batch actions: %d chosen", a.sel.PeekLen())
 	}
-	if a.lightbox {
+	if a.lightbox.Peek() {
 		t.Fatal("a single click opened the lightbox")
 	}
 
@@ -306,12 +305,12 @@ func TestClickingAThumbnailChoosesIt(t *testing.T) {
 	if !ok {
 		t.Fatalf("no second thumbnail: %q", view.Texts())
 	}
-	view.ClickAt(rect2.X+rect2.W/2, rect2.Y+rect2.H/2)
+	view.ClickAt(ui.Point{X: rect2.X + rect2.W/2, Y: rect2.Y + rect2.H/2})
 	view.Frame()
-	if a.current != second {
-		t.Fatalf("the second click chose %q", a.current)
+	if a.current.Peek() != second {
+		t.Fatalf("the second click chose %q", a.current.Peek())
 	}
-	if a.lightbox {
+	if a.lightbox.Peek() {
 		t.Fatal("a single click opened the lightbox")
 	}
 }
@@ -394,8 +393,8 @@ func TestOneUpShowsAPictureAtOnce(t *testing.T) {
 	// The grid drew the second photo: its bitmap is in the cache.
 	makeThumbnailOnDisk(t, a, a.lib.Get(next), 288)
 
-	a.mode = 2
-	a.current = a.lib.Get(next).Path
+	a.mode.Set(2)
+	a.current.Set(a.lib.Get(next).Path)
 	view := ui.NewTester(a.view, 1100, 720)
 	if !view.HasText("second.png") {
 		t.Fatalf("the view did not draw: %q", view.Texts())
@@ -511,7 +510,7 @@ func TestToolbarCarriesThumbSizeAndSort(t *testing.T) {
 	}
 
 	// The settings no longer repeat them.
-	a.settingsOpen = true
+	a.settingsOpen.Set(true)
 	settings := ui.NewTester(a.view, 1180, 760)
 	if settings.HasText("缩略图尺寸") {
 		t.Fatal("the settings still offer the thumbnail size")
@@ -536,13 +535,13 @@ func TestAPreciseWheelZoomsTheLightbox(t *testing.T) {
 	view.Frame()
 	base := a.lightZoom
 	// Tester.Scroll sends a precise (high-resolution) scroll.
-	view.Scroll(500, 350, 0, -30)
+	view.Scroll(ui.Point{X: 500, Y: 350}, 0, -30)
 	view.Frame()
 	if a.lightZoom <= base {
 		t.Fatalf("a precise wheel did not zoom in: %v", a.lightZoom)
 	}
 	first := a.lightZoom
-	view.Scroll(500, 350, 0, 30)
+	view.Scroll(ui.Point{X: 500, Y: 350}, 0, 30)
 	view.Frame()
 	if a.lightZoom >= first {
 		t.Fatalf("a precise wheel did not zoom out: %v then %v", first, a.lightZoom)
@@ -567,8 +566,8 @@ func TestTheFilmstripFollowsThePhotoShown(t *testing.T) {
 	view := ui.NewTester(a.view, 1180, 760)
 	view.Frame()
 	view.Frame()
-	if a.filmScroll.X != 0 {
-		t.Fatalf("the filmstrip starts at %v for the first photo", a.filmScroll.X)
+	if a.filmScroll.X() != 0 {
+		t.Fatalf("the filmstrip starts at %v for the first photo", a.filmScroll.X())
 	}
 
 	// Walk far enough that the photo shown is past what the filmstrip first
@@ -577,12 +576,12 @@ func TestTheFilmstripFollowsThePhotoShown(t *testing.T) {
 		a.step(1)
 		view.Frame()
 	}
-	if a.filmScroll.X <= 0 {
-		t.Fatalf("the filmstrip stayed at its start after 30 photos: %v", a.filmScroll.X)
+	if a.filmScroll.X() <= 0 {
+		t.Fatalf("the filmstrip stayed at its start after 30 photos: %v", a.filmScroll.X())
 	}
-	shown, ok := view.Find(filepath.Base(a.current))
+	shown, ok := view.Find(filepath.Base(a.current.Peek()))
 	if !ok {
-		t.Fatalf("the filmstrip has no thumbnail for %q: %q", a.current, view.Texts())
+		t.Fatalf("the filmstrip has no thumbnail for %q: %q", a.current.Peek(), view.Texts())
 	}
 	if shown.X+shown.W <= 0 || shown.X >= 1180 {
 		t.Fatalf("the thumbnail of the photo shown is outside the filmstrip: %+v", shown)
@@ -594,10 +593,10 @@ func TestTheFilmstripFollowsThePhotoShown(t *testing.T) {
 		a.step(-1)
 		view.Frame()
 	}
-	if filepath.Base(a.current) != "shot-00.png" {
-		t.Fatalf("walking back to the first photo shows %q", a.current)
+	if filepath.Base(a.current.Peek()) != "shot-00.png" {
+		t.Fatalf("walking back to the first photo shows %q", a.current.Peek())
 	}
-	if a.filmScroll.X != 0 {
-		t.Fatalf("the filmstrip did not go back to its start: %v", a.filmScroll.X)
+	if a.filmScroll.X() != 0 {
+		t.Fatalf("the filmstrip did not go back to its start: %v", a.filmScroll.X())
 	}
 }

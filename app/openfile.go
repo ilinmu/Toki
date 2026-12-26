@@ -8,21 +8,17 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// A photo opened from the file manager is browsed as its folder: the viewer's
-// filmstrip and its arrow keys walk the images beside it, and the library is
-// left alone until the photo is favorited. The state of that folder lives on
-// app: external, externalList, externalIndex and externalFor.
-
 // shownPhoto is the photo a viewer shows: one of the library, or a file
 // opened from the file manager that is not in the library.
 func (a *app) shownPhoto() *Photo {
-	if p := a.lib.Get(a.current); p != nil {
+	cur := a.current.Peek()
+	if p := a.lib.Get(cur); p != nil {
 		return p
 	}
-	if a.external != nil && a.external.Path == a.current {
+	if a.external != nil && a.external.Path == cur {
 		return a.external
 	}
-	return a.oneOffPhoto(a.current)
+	return a.oneOffPhoto(cur)
 }
 
 // shownPhotos is the list the viewer steps through: the photos the library
@@ -63,9 +59,7 @@ func (a *app) leaveOneOff() {
 }
 
 // browseFolder makes the images of p's folder the photos the viewer walks, in
-// the order the file manager lists them. Only the directory itself is read,
-// not the folders under it, and nothing is added to the library: this is a
-// look at a folder, not an import.
+// the order the file manager lists them.
 func (a *app) browseFolder(p *Photo) {
 	dir := filepath.Dir(p.Path)
 	a.leaveOneOff()
@@ -92,8 +86,6 @@ func (a *app) browseFolder(p *Photo) {
 		if err != nil {
 			continue
 		}
-		// Every image but the one shown is only named here; that one has its
-		// metadata read, so a folder of thousands opens at once.
 		index[path] = len(list)
 		list = append(list, &Photo{
 			Path:      path,
@@ -130,9 +122,7 @@ func (a *app) enrichOneOff(p *Photo) {
 	p.Favorite = fav
 }
 
-// queueOpenedFile is mygo.App.OnOpenFile's listener: a double click in the
-// file manager, a drop on the Dock icon or a path on the command line. It only
-// records the path; the window's next frame opens it on the main thread.
+// queueOpenedFile is mygo.App.OnOpenFile's listener.
 func (a *app) queueOpenedFile(path string) {
 	a.openMu.Lock()
 	a.pendingOpen = append(a.pendingOpen, path)
@@ -151,9 +141,7 @@ func (a *app) drainOpenedFiles() {
 	}
 }
 
-// showOpenedFile shows one image in the app's photo viewer. A file already in
-// the library keeps its place in the library's photos; an unknown file is
-// shown with the other images of its folder, without importing them.
+// showOpenedFile shows one image in the app's photo viewer.
 func (a *app) showOpenedFile(path string) {
 	abs, err := filepath.Abs(path)
 	if err != nil || !isImagePath(abs) {
@@ -165,30 +153,23 @@ func (a *app) showOpenedFile(path string) {
 	}
 	p, err := photoFromFile(abs)
 	if err != nil {
-		a.status = "打不开 " + filepath.Base(abs) + "：" + err.Error()
+		a.status.Set("打不开 " + filepath.Base(abs) + "：" + err.Error())
 		return
 	}
 	a.browseFolder(p)
 	a.openViewer(abs)
 }
 
-// setFavorite marks a photo a favorite or not. A photo opened from the file
-// manager joins the library when it is favorited: a favorite is a photo the
-// library keeps, so it must not be a look at a folder that is gone tomorrow.
-// Only that photo joins; the rest of its folder stays out. The caller saves:
-// a batch of favorites is one write.
+// setFavorite marks a photo a favorite or not.
 func (a *app) setFavorite(p *Photo, on bool) {
 	p.Favorite = on
 	if on && a.lib.Get(p.Path) == nil {
 		a.adoptPhoto(p)
-		a.status = "已收藏，这张照片已加入资料库"
+		a.status.Set("已收藏，这张照片已加入资料库")
 	}
 }
 
 // adoptPhoto puts one photo opened from the file manager into the library.
-// Its folder is not imported: a folder of the library is a folder Toki
-// watches, and one favorite is not a request to bring in everything beside
-// it.
 func (a *app) adoptPhoto(p *Photo) {
 	if a.lib.Get(p.Path) != nil {
 		return
@@ -210,7 +191,7 @@ func (a *app) keepInLibrary(p *Photo) *Photo {
 		return q
 	}
 	a.adoptPhoto(p)
-	a.save() // the library index is rebuilt from what was saved
+	a.save()
 	a.rebuild()
 	return a.lib.Get(p.Path)
 }
@@ -230,8 +211,7 @@ func (a *app) setStars(p *Photo, n int) {
 	a.save()
 }
 
-// registerOpenFiles installs the file-manager handler before the app runs,
-// so files that launched the app are delivered too.
+// registerOpenFiles installs the file-manager handler before the app runs.
 func (a *app) registerOpenFiles() {
 	mygo.App.OnOpenFile(a.queueOpenedFile)
 }

@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/egoist/mygo"
 )
 
 // exportSizes are the widths an export can scale a picture to, 0 for the
@@ -116,17 +114,16 @@ func withWatermark(img image.Image, text string) image.Image {
 // runExport exports in the background and reports in the status bar.
 func (a *app) runExport(photos []*Photo, form exportForm) {
 	quality := exportQualities[a.set.ExportQuality%len(exportQualities)].Value
-	a.exportOpen = false
-	a.status = fmt.Sprintf("正在导出 %d 张…", len(photos))
+	a.exportOpen.Set(false)
+	a.status.Set(fmt.Sprintf("正在导出 %d 张…", len(photos)))
 	go func() {
 		out := a.exportPhotos(photos, form, quality)
-		mygo.RunOnMain(func() {
+		a.dispatch(func() {
 			if out.Failed == 0 {
-				a.status = fmt.Sprintf("已导出 %d 张到 %s", out.Done, out.Dir)
+				a.status.Set(fmt.Sprintf("已导出 %d 张到 %s", out.Done, out.Dir))
 			} else {
-				a.status = fmt.Sprintf("导出完成：%d 成功，%d 失败（%s）", out.Done, out.Failed, out.Errors[0])
+				a.status.Set(fmt.Sprintf("导出完成：%d 成功，%d 失败（%s）", out.Done, out.Failed, out.Errors[0]))
 			}
-			a.refreshUI()
 		})
 	}()
 }

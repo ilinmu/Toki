@@ -18,7 +18,7 @@ func flowApp(t *testing.T) (*app, *ui.Tester, string, string) {
 	a.lib.AddFolder(dir)
 	a.scanFolder(dir, nil)
 	a.rebuild()
-	a.inspectorOpen = false
+	a.inspectorOpen.Set(false)
 	view := ui.NewTester(a.view, 1100, 720)
 	view.Frame()
 	return a, view, first, second
@@ -35,14 +35,14 @@ func TestTheHeartWorksOnACardThatIsNotChosen(t *testing.T) {
 	if !ok {
 		t.Fatalf("no card for the second photo: %q", view.Texts())
 	}
-	view.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	view.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	view.Frame()
 
-	heart, ok := view.Access("收藏这张照片")
+	heart, ok := view.AccessNamed("收藏这张照片")
 	if !ok {
 		t.Fatalf("the heart does not show on the card under the pointer: %q", view.Texts())
 	}
-	view.ClickAt(heart.Bounds.X+heart.Bounds.W/2, heart.Bounds.Y+heart.Bounds.H/2)
+	view.ClickAt(ui.Point{X: heart.Bounds.X + heart.Bounds.W/2, Y: heart.Bounds.Y + heart.Bounds.H/2})
 	view.Frame()
 
 	photo := a.lib.Get(second)
@@ -53,7 +53,7 @@ func TestTheHeartWorksOnACardThatIsNotChosen(t *testing.T) {
 		t.Fatal("the other photo was favorited too")
 	}
 	// Choosing it was not the point of the click.
-	if a.sel.Has(second) {
+	if a.sel.PeekHas(second) {
 		t.Fatal("the heart's click also chose the photo")
 	}
 }
@@ -68,10 +68,10 @@ func TestTheCheckBoxChoosesOneMorePhoto(t *testing.T) {
 	if !ok {
 		t.Fatalf("no card for the first photo: %q", view.Texts())
 	}
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	view.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	view.Frame()
-	if !a.sel.Has(first) || a.sel.Len() != 1 {
-		t.Fatalf("a click chose %d photos", a.sel.Len())
+	if !a.sel.PeekHas(first) || a.sel.PeekLen() != 1 {
+		t.Fatalf("a click chose %d photos", a.sel.PeekLen())
 	}
 
 	// Hover the second card so its check box shows, then tick it.
@@ -79,30 +79,30 @@ func TestTheCheckBoxChoosesOneMorePhoto(t *testing.T) {
 	if !ok {
 		t.Fatalf("no card for the second photo: %q", view.Texts())
 	}
-	view.Move(rect2.X+rect2.W/2, rect2.Y+rect2.H/2)
+	view.MoveTo(ui.Point{X: rect2.X + rect2.W/2, Y: rect2.Y + rect2.H/2})
 	view.Frame()
-	box, ok := view.Access("选择这张照片")
+	box, ok := view.AccessNamed("选择这张照片")
 	if !ok {
 		t.Fatalf("no check box on the card under the pointer: %q", view.Texts())
 	}
-	view.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	view.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
 	view.Frame()
 
-	if !a.sel.Has(first) {
+	if !a.sel.PeekHas(first) {
 		t.Fatal("ticking the second card cleared the first")
 	}
-	if !a.sel.Has(second) || a.sel.Len() != 2 {
-		t.Fatalf("ticking the second card chose %d photos, want 2", a.sel.Len())
+	if !a.sel.PeekHas(second) || a.sel.PeekLen() != 2 {
+		t.Fatalf("ticking the second card chose %d photos, want 2", a.sel.PeekLen())
 	}
 
 	// The same box ticks it off again, at the same place.
-	view.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	view.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
 	view.Frame()
-	if a.sel.Has(second) {
+	if a.sel.PeekHas(second) {
 		t.Fatal("ticking the box again did not untick the second photo")
 	}
-	if !a.sel.Has(first) || a.sel.Len() != 1 {
-		t.Fatalf("unticking the second left %d chosen, want the first only", a.sel.Len())
+	if !a.sel.PeekHas(first) || a.sel.PeekLen() != 1 {
+		t.Fatalf("unticking the second left %d chosen, want the first only", a.sel.PeekLen())
 	}
 }
 
@@ -122,16 +122,15 @@ func TestTheDateRailFollowsTheFlow(t *testing.T) {
 	for i, p := range a.lib.Snapshot() {
 		p.TakenUnix -= int64(i * 86400)
 	}
-	a.set.ThumbSize = 2
-	a.mode, a.layout = 0, 1
+	a.setThumbSize(2)
+	a.mode.Set(0)
+	a.layout.Set(1)
 	a.viewKey = ""
 
 	view := ui.NewTester(a.view, 1180, 760)
 	view.Frame()
 	view.Frame()
 
-	// The dates the rail shows, newest first. The rail is one target: the
-	// date nearest the pointer takes a click.
 	var days []string
 	for _, p := range a.lib.Snapshot() {
 		if label := dayLabel(p.Taken()); len(days) == 0 || days[len(days)-1] != label {
@@ -141,37 +140,36 @@ func TestTheDateRailFollowsTheFlow(t *testing.T) {
 	if len(days) < 2 {
 		t.Fatalf("the rail shows %d dates, want at least 2", len(days))
 	}
-	rail, ok := view.Access("时间轴")
+	rail, ok := view.AccessNamed("时间轴")
 	if !ok {
 		t.Fatalf("the rail is not reachable: %q", view.Texts())
 	}
 	railX := rail.Bounds.X + rail.Bounds.W/2
 
 	// The bottom of the rail is the oldest photos, and the top the newest.
-	view.ClickAt(railX, rail.Bounds.Y+rail.Bounds.H-6)
+	view.ClickAt(ui.Point{X: railX, Y: rail.Bounds.Y + rail.Bounds.H - 6})
 	view.Advance(time.Second)
 	view.Frame()
-	atBottom := a.libScroll.Y
+	atBottom := a.libScroll.Y()
 	if atBottom <= 0 {
 		t.Fatalf("the bottom of the rail scrolled to %v, want the oldest photos", atBottom)
 	}
-	view.ClickAt(railX, rail.Bounds.Y+6)
+	view.ClickAt(ui.Point{X: railX, Y: rail.Bounds.Y + 6})
 	view.Advance(time.Second)
 	view.Frame()
-	if a.libScroll.Y >= atBottom {
-		t.Fatalf("the top of the rail scrolled to %v, not before %v", a.libScroll.Y, atBottom)
+	if a.libScroll.Y() >= atBottom {
+		t.Fatalf("the top of the rail scrolled to %v, not before %v", a.libScroll.Y(), atBottom)
 	}
 
-	// A click between two ticks still picks the nearer date: the whole
-	// track is a target, not only the pixels of a tick.
-	view.ClickAt(railX, rail.Bounds.Y+rail.Bounds.H*0.75)
+	// A click between two ticks still picks the nearer date.
+	view.ClickAt(ui.Point{X: railX, Y: rail.Bounds.Y + rail.Bounds.H*0.75})
 	view.Advance(time.Second)
 	view.Frame()
-	if a.libScroll.Y <= 0 {
-		t.Fatalf("a click on the rail between ticks did nothing: %v", a.libScroll.Y)
+	if a.libScroll.Y() <= 0 {
+		t.Fatalf("a click on the rail between ticks did nothing: %v", a.libScroll.Y())
 	}
-	if filepath.Dir(a.current) != dir && a.current != "" {
-		t.Fatalf("the click opened something else: %q", a.current)
+	if cur := a.current.Peek(); filepath.Dir(cur) != dir && cur != "" {
+		t.Fatalf("the click opened something else: %q", cur)
 	}
 }
 
@@ -185,8 +183,8 @@ func TestCommandKPutsTheKeyboardInTheSearch(t *testing.T) {
 	view.Frame()
 	view.Type("one")
 	view.Frame()
-	if a.query != "one" {
-		t.Fatalf("typing after ⌘K left the query %q", a.query)
+	if a.query.Peek() != "one" {
+		t.Fatalf("typing after ⌘K left the query %q", a.query.Peek())
 	}
 	if len(a.photos) != 1 || a.photos[0].Path != first {
 		t.Fatalf("the search shows %d photos, want the first only", len(a.photos))
@@ -195,8 +193,8 @@ func TestCommandKPutsTheKeyboardInTheSearch(t *testing.T) {
 	// Escape empties the field, and the second photo comes back.
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if a.query != "" {
-		t.Fatalf("Escape left the query %q", a.query)
+	if a.query.Peek() != "" {
+		t.Fatalf("Escape left the query %q", a.query.Peek())
 	}
 	if len(a.photos) != 2 || !containsPhoto(a.photos, second) {
 		t.Fatalf("the cleared search shows %d photos, want both", len(a.photos))
@@ -218,8 +216,8 @@ func TestTimelineArrangementIsRemoved(t *testing.T) {
 		t.Fatalf("the toolbar's masonry button is gone: %v", err)
 	}
 	view.Frame()
-	if a.layout != 1 || a.mode != 0 {
-		t.Fatalf("layout=%d mode=%d after masonry button, want 1, 0", a.layout, a.mode)
+	if a.layout.Peek() != 1 || a.mode.Peek() != 0 {
+		t.Fatalf("layout=%d mode=%d after masonry button, want 1, 0", a.layout.Peek(), a.mode.Peek())
 	}
 }
 
@@ -252,45 +250,46 @@ func TestTheDateRailDragsAndWheelScrolls(t *testing.T) {
 	for i, p := range a.lib.Snapshot() {
 		p.TakenUnix -= int64(i * 86400)
 	}
-	a.set.ThumbSize = 2
-	a.mode, a.layout = 0, 1
+	a.setThumbSize(2)
+	a.mode.Set(0)
+	a.layout.Set(1)
 	a.viewKey = ""
 
 	view := ui.NewTester(a.view, 1180, 760)
 	view.Frame()
 	view.Frame()
-	rail, ok := view.Access("时间轴")
+	rail, ok := view.AccessNamed("时间轴")
 	if !ok {
 		t.Fatalf("the rail is not reachable: %q", view.Texts())
 	}
-	handle, ok := view.Access("滚动手柄")
+	handle, ok := view.AccessNamed("滚动手柄")
 	if !ok {
 		t.Fatalf("the handle is not reachable: %q", view.Texts())
 	}
 	firstY := handle.Bounds.Y
 	x, y := handle.Bounds.X+8, handle.Bounds.Y+14
-	view.Press(x, y)
+	view.Press(ui.Point{X: x, Y: y}, 0)
 	view.Frame()
-	view.Move(x, y+100)
+	view.MoveTo(ui.Point{X: x, Y: y + 100})
 	view.Frame()
-	view.Release(x, y+100)
+	view.Release(ui.Point{X: x, Y: y + 100})
 	view.Frame()
-	if a.libScroll.Y <= 0 {
-		t.Fatalf("dragging the handle did not scroll: %v", a.libScroll.Y)
+	if a.libScroll.Y() <= 0 {
+		t.Fatalf("dragging the handle did not scroll: %v", a.libScroll.Y())
 	}
-	after, _ := view.Access("滚动手柄")
+	after, _ := view.AccessNamed("滚动手柄")
 	if after.Bounds.Y <= firstY {
 		t.Fatalf("the handle did not follow the drag: %v then %v", firstY, after.Bounds.Y)
 	}
 
 	// A wheel over the rail scrolls down, and the handle moves down with it.
-	before := a.libScroll.Y
-	view.Wheel(rail.Bounds.X+12, rail.Bounds.Y+rail.Bounds.H/2, 0, 5)
+	before := a.libScroll.Y()
+	view.Wheel(ui.Point{X: rail.Bounds.X + 12, Y: rail.Bounds.Y + rail.Bounds.H/2}, 0, 5, false, 0)
 	view.Frame()
-	if a.libScroll.Y <= before {
-		t.Fatalf("the wheel over the rail did not scroll: %v then %v", before, a.libScroll.Y)
+	if a.libScroll.Y() <= before {
+		t.Fatalf("the wheel over the rail did not scroll: %v then %v", before, a.libScroll.Y())
 	}
-	wheeled, _ := view.Access("滚动手柄")
+	wheeled, _ := view.AccessNamed("滚动手柄")
 	if wheeled.Bounds.Y <= after.Bounds.Y {
 		t.Fatalf("the handle moved against the wheel: %v then %v", after.Bounds.Y, wheeled.Bounds.Y)
 	}
