@@ -288,7 +288,9 @@ func (a *app) viewViewer() {
 	geomMemo := ui.NewMemo(func() stageGeom {
 		_ = a.animTick.Get()
 		_ = a.lightTick.Get()
+		_ = a.draftRev.Get()
 		bmp := bmpMemo.Get()
+		p := a.shownPhotoReactive()
 		sz := size.Get()
 		areaW := sz.Width - 2*48 - 32
 		areaH := sz.Height - barTop - barBottom - 32
@@ -296,7 +298,7 @@ func (a *app) viewViewer() {
 		if bmp == nil {
 			return stageGeom{areaBoxH: areaBoxH}
 		}
-		bw, bh := bmp.Size()
+		bw, bh := a.effectivePhotoSize(p, bmp)
 		zoom := a.lightZoomShown
 		if zoom <= 0 {
 			zoom = a.lightZoom
@@ -364,7 +366,7 @@ func (a *app) viewViewer() {
 								if !ok || prevBmp == nil {
 									return
 								}
-								pw, ph := prevBmp.Size()
+								pw, ph := a.effectivePhotoSize(prev, prevBmp)
 								pdw, pdh := lightboxFit(pw, ph, areaW, areaH, 1)
 								sz := size.Peek()
 								areaBoxH := sz.Height - barTop - 1 - barBottom - 1
@@ -1134,7 +1136,45 @@ func lightboxFit(photoW, photoH int, areaW, areaH float32, zoom float64) (float3
 		return 0, 0
 	}
 	f := math.Min(float64(areaW)/float64(photoW), float64(areaH)/float64(photoH))
+	if f > 1 {
+		f = 1
+	}
 	return float32(float64(photoW) * f * zoom), float32(float64(photoH) * f * zoom)
+}
+
+// effectivePhotoSize returns the photo's display pixel dimensions after EXIF
+// orientation and non-destructive geometric edits. Using the original size
+// prevents a large photo from rendering small while only a lower-resolution
+// grid thumbnail stand-in is cached.
+func (a *app) effectivePhotoSize(p *Photo, bmp *ui.Bitmap) (int, int) {
+	if p == nil || p.Width <= 0 || p.Height <= 0 {
+		if bmp != nil {
+			return bmp.Size()
+		}
+		return 0, 0
+	}
+	w, h := p.Width, p.Height
+	if p.Orientation >= 5 && p.Orientation <= 8 {
+		w, h = h, w
+	}
+	st := a.viewEdit(p)
+	if rot := ((st.Rotate % 360) + 360) % 360; rot == 90 || rot == 270 {
+		w, h = h, w
+	}
+	if st.Angle != 0 {
+		rad := st.Angle * math.Pi / 180
+		cos, sin := math.Abs(math.Cos(rad)), math.Abs(math.Sin(rad))
+		nw := int(math.Ceil(float64(w)*cos + float64(h)*sin))
+		nh := int(math.Ceil(float64(w)*sin + float64(h)*cos))
+		if nw > 0 && nh > 0 {
+			w, h = nw, nh
+		}
+	}
+	if st.HasCrop {
+		w = max(1, int(math.Round(clamp01(st.CropW)*float64(w))))
+		h = max(1, int(math.Round(clamp01(st.CropH)*float64(h))))
+	}
+	return w, h
 }
 
 func (a *app) clampPan(dispW, dispH float32, areaW, areaH float32) {

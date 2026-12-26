@@ -93,6 +93,67 @@ func TestLightboxFitKeepsTheShape(t *testing.T) {
 	if math.Abs(float64(h3)-700) > 0.01 || math.Abs(float64(w3)-350) > 0.01 {
 		t.Fatalf("fit gives %vx%v, want 350x700", w3, h3)
 	}
+	// A small photo stays at its actual size instead of stretching to fill the window.
+	w4, h4 := lightboxFit(240, 160, 800, 700, 1)
+	if math.Abs(float64(w4)-240) > 0.01 || math.Abs(float64(h4)-160) > 0.01 {
+		t.Fatalf("small photo fit gives %vx%v, want 240x160", w4, h4)
+	}
+	// Zooming a small photo scales from its actual size.
+	w5, h5 := lightboxFit(240, 160, 800, 700, 2)
+	if math.Abs(float64(w5)-480) > 0.01 || math.Abs(float64(h5)-320) > 0.01 {
+		t.Fatalf("small photo zoom 2 gives %vx%v, want 480x320", w5, h5)
+	}
+}
+
+func TestLightboxSmallImageUsesActualSizeAndLargeStandInStillFits(t *testing.T) {
+	a := testApp(t)
+	dir := t.TempDir()
+	smallPath := writePNG(t, dir, "small.png", 180, 120, 40)
+	bigPath := writeJPEG(t, dir, "big.jpg", 2400, 1600)
+	a.lib.AddFolder(dir)
+	a.scanFolder(dir, nil)
+	a.rebuild()
+
+	smallPhoto := a.lib.Get(smallPath)
+	bigPhoto := a.lib.Get(bigPath)
+	makeThumbnailOnDisk(t, a, smallPhoto, 288)
+	makeThumbnailOnDisk(t, a, bigPhoto, 288)
+
+	// Open the small image: it should display at 180x120, not scaled up to the stage.
+	a.openLightbox(smallPath)
+	view := ui.NewTester(a.view, 1180, 760)
+	view.Frame()
+	if math.Abs(float64(a.lightDispW)-180) > 0.5 || math.Abs(float64(a.lightDispH)-120) > 0.5 {
+		t.Fatalf("small photo rendered at %vx%v, want 180x120", a.lightDispW, a.lightDispH)
+	}
+
+	// Switch to the large image that only has its 288px grid thumbnail cached:
+	// it must still fit the stage instead of flashing at thumbnail size.
+	a.showInViewer(bigPhoto)
+	view.Frame()
+	if a.lightDispW < 700 || a.lightDispH < 500 {
+		t.Fatalf("large photo with thumbnail stand-in rendered at %vx%v, want fitted stage size", a.lightDispW, a.lightDispH)
+	}
+}
+
+func TestEffectivePhotoSizeHandlesOrientationAndEdits(t *testing.T) {
+	a := testApp(t)
+	p := &Photo{
+		Path:        "/tmp/p.jpg",
+		Width:       600,
+		Height:      400,
+		Orientation: 6, // 90 deg rotated -> 400x600
+		Edit: EditState{
+			Rotate:  90, // back to 600x400
+			HasCrop: true,
+			CropW:   0.5,
+			CropH:   0.5,
+		},
+	}
+	w, h := a.effectivePhotoSize(p, nil)
+	if w != 300 || h != 200 {
+		t.Fatalf("effectivePhotoSize=%dx%d, want 300x200", w, h)
+	}
 }
 
 func TestClampPanKeepsThePhotoInTheArea(t *testing.T) {

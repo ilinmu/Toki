@@ -6,6 +6,8 @@
   "copyright": "Copyright © 2026 linmu",
   "publisher": "linmu",
   "license": "MIT",
+  "icon": "resources/icon.png",
+  "resourcesExclude": ["icon.png", "icon.ico"],
   "updates": {
     "publicKey": "SCcDPDiGwN7m4QiAmK4EZa/AoNXmny+dsGb+oV/wnA8=",
     "github": "ilinmu/Toki",
@@ -50,6 +52,9 @@
       "role": "Viewer"
     }
   ],
+  "windows": {
+    "icon": "resources/icon.ico"
+  },
   "macos": {
     "infoPlist": {
       "CFBundleDocumentTypes": [
