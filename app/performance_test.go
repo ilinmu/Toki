@@ -107,7 +107,96 @@ func TestTheThumbnailSizeEases(t *testing.T) {
 	}
 	view.Advance(durReflowMouse)
 	view.Frame()
-	if a.flowReflow.active {
+	if a.flowReflow.active || a.reflowOn.Peek() {
 		t.Fatal("thumb size FLIP reflow did not settle")
+	}
+}
+
+// TestNavigateBatchesAndPreservesScrolledFLIPOrigin ensures switching sidebar
+// items while scrolled with an active toolbar filter rebuilds once, scrolls to
+// the top in the same turn, and keeps zero mid-animation node remakes.
+func TestNavigateBatchesAndPreservesScrolledFLIPOrigin(t *testing.T) {
+	a := manyPhotosApp(t, 400)
+	for i, p := range a.lib.Snapshot() {
+		if i%2 == 0 {
+			p.Favorite = true
+		}
+		if i%3 == 0 {
+			p.Stars = 5
+		}
+	}
+	a.save()
+	a.rebuild()
+
+	view := ui.NewTester(a.view, 1180, 760)
+	view.Frame()
+	view.Frame()
+
+	// Set a toolbar filter and scroll down before clicking a sidebar item.
+	if err := view.Click("四星以上"); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(durReflowMouse + 40*time.Millisecond)
+	view.Frame()
+	a.libScroll.ScrollTo(0, 600)
+	view.Frame()
+
+	revBefore := a.photoRev
+	if err := view.Click("收藏"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+
+	if got := a.photoRev - revBefore; got != 1 {
+		t.Fatalf("sidebar navigation with active filter rebuilt %d times, want 1", got)
+	}
+	if !a.flowReflow.active || !a.reflowOn.Peek() {
+		t.Fatal("sidebar navigation did not start FLIP reflow")
+	}
+	if y := a.libScrollY(); y != 0 {
+		t.Fatalf("sidebar navigation scroll target = %v, want 0", y)
+	}
+
+	// Steady FLIP animation frames must create zero new nodes and zero text shapes.
+	// Advance past numeric ContentTransition settling first, or test thumb size switch too.
+	before := view.Stats()
+	view.Advance(16 * time.Millisecond)
+	view.Frame()
+	after := view.Stats()
+	if made := after.Made - before.Made; made != 0 {
+		t.Fatalf("mid-reflow frame created %d nodes, want 0", made)
+	}
+
+	view.Advance(durReflowMouse + 40*time.Millisecond)
+	view.Frame()
+	if a.flowReflow.active || a.reflowOn.Peek() {
+		t.Fatal("sidebar reflow did not settle")
+	}
+
+	// Small -> Medium -> Large switches must create zero nodes and zero text shapes mid-flight.
+	if err := view.Click("大"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	before = view.Stats()
+	for i := 0; i < 6; i++ {
+		view.Advance(16 * time.Millisecond)
+		view.Frame()
+	}
+	after = view.Stats()
+	if made := after.Made - before.Made; made != 0 {
+		t.Fatalf("thumb size reflow frames created %d nodes, want 0", made)
+	}
+	if shaped := after.Shaped - before.Shaped; shaped != 0 {
+		t.Fatalf("thumb size reflow frames shaped %d texts, want 0", shaped)
+	}
+	view.Advance(durReflowMouse)
+	view.Frame()
+
+	if u := view.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if ow := view.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
 	}
 }

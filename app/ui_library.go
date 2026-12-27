@@ -272,6 +272,66 @@ type reflowSig struct {
 	filter    string
 	query     string
 	thumbSize int
+	showNames bool
+}
+
+// peekReflowSig reads what decides a reflow without subscribing to it.
+func (a *app) peekReflowSig() reflowSig {
+	return reflowSig{
+		photosRev: a.photosRev.Peek(),
+		layout:    a.layout.Peek(),
+		sort:      a.sortOrder.Peek(),
+		filter:    a.filter.Peek(),
+		query:     a.query.Peek(),
+		thumbSize: a.thumbSize.Peek(),
+		showNames: a.showNames.Peek(),
+	}
+}
+
+// deferFlowWork reports whether a FLIP reflow is running or about to start in
+// this reactive flush, so memos evaluated before the reflow Watch do not
+// queue thumbnail decodes or overwrite the pre-reflow geometry snapshot.
+func (a *app) deferFlowWork() bool {
+	if a.switching || a.reflowOn.Get() {
+		return true
+	}
+	return a.hasRendered && !instantMotion() && a.flowReflow.shown.ok && a.peekReflowSig() != a.flowReflow.shown.sig
+}
+
+// libScrollY is where the library is scrolled or, while an instant ScrollTo
+// waits for the next layout, where it is going: a switch that jumps to the top
+// mounts the cards it shows there, not those of the place it leaves, and
+// its FLIP starts from what was on screen.
+func (a *app) libScrollY() float32 {
+	y := a.libScroll.Y()
+	if !a.libScroll.Scrolling() {
+		if _, ty, ok := a.libScroll.Target(); ok {
+			return ty
+		}
+	}
+	return y
+}
+
+// setReflowOn mirrors flowReflow.active in a signal, so that what defers
+// work during a reflow (thumbnail decodes, prefetch, geometry snapshots)
+// runs again as it ends.
+func (a *app) setReflowOn(on bool) {
+	if a.reflowOn.Peek() != on {
+		a.reflowOn.Set(on)
+	}
+}
+
+// endFlowReflow settles the reflow: the cards ask for the thumbnails they
+// deferred, and thumbnails that arrived meanwhile show.
+func (a *app) endFlowReflow() {
+	a.flowReflow.active = false
+	a.flowReflow.exiting = nil
+	a.thumbs.SetAnimating(false)
+	a.setReflowOn(false)
+	if a.thumbsHeld {
+		a.thumbsHeld = false
+		a.thumbRev.Update(func(n uint64) uint64 { return n + 1 })
+	}
 }
 
 // libraryView is the photo library: the view's heading, the filters, and the
@@ -315,6 +375,7 @@ func (a *app) libraryView() {
 			filter:    a.filter.Get(),
 			query:     a.query.Get(),
 			thumbSize: a.thumbSize.Get(),
+			showNames: a.showNames.Get(),
 		}
 	}, func(sig, prev reflowSig) {
 		if prev == (reflowSig{}) {
@@ -322,7 +383,10 @@ func (a *app) libraryView() {
 			a.flowReflow.prevThumbSize = sig.thumbSize
 			return
 		}
-		a.startFlowReflow(modelMemo.Peek(), innerWMemo.Peek(), a.libScroll.Y(), size.Peek().Height, sig.thumbSize)
+		if a.switching {
+			return
+		}
+		a.startFlowReflow(modelMemo.Peek(), prev, innerWMemo.Peek(), a.libScrollY(), size.Peek().Height, sig.thumbSize)
 	})
 
 	// Keep railDrag off when switching back to grid.
@@ -335,14 +399,18 @@ func (a *app) libraryView() {
 	// Visible viewport window of paths and headers.
 	visiblePathsMemo := ui.NewMemoFunc(func() []string {
 		model := modelMemo.Get()
-		scrollY := a.libScroll.Y()
+		scrollY := a.libScrollY()
 		winH := size.Get().Height
 		top, bottom := scrollY-200, scrollY+winH
-		if !a.flowReflow.active {
+		reflowing := a.deferFlowWork()
+		if !reflowing {
 			a.prefetchFlow(model, top, bottom)
 		}
 		out := make([]string, 0, 64)
-		nextPrev := make(map[string]ui.Rect, 64)
+		var shown map[string]ui.Rect
+		if !reflowing {
+			shown = make(map[string]ui.Rect, 64)
+		}
 		for k := model.firstVisible(top); k < len(model.order); k++ {
 			card := model.cards[model.order[k]]
 			if card.y > bottom {
@@ -352,10 +420,12 @@ func (a *app) libraryView() {
 				continue
 			}
 			out = append(out, card.p.Path)
-			nextPrev[card.p.Path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
+			if shown != nil {
+				shown[card.p.Path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
+			}
 		}
-		if !a.flowReflow.active {
-			a.flowReflow.prevCards = nextPrev
+		if !reflowing {
+			a.flowReflow.remember(flowSnapshot{sig: a.peekReflowSig(), cards: shown, scrollY: scrollY, ok: true})
 		}
 		return out
 	}, func(x, y []string) bool {
@@ -375,7 +445,7 @@ func (a *app) libraryView() {
 			return nil
 		}
 		model := modelMemo.Get()
-		scrollY := a.libScroll.Y()
+		scrollY := a.libScrollY()
 		winH := size.Get().Height
 		top, bottom := scrollY-200, scrollY+winH
 		var out []flowHeader
@@ -425,8 +495,9 @@ func (a *app) libraryView() {
 	})
 }
 
-// startFlowReflow captures the previous card geometry and starts a FLIP transition.
-func (a *app) startFlowReflow(model *flowModel, innerW, scrollY, winH float32, thumbSize int) {
+// startFlowReflow captures the previous card geometry and starts a FLIP
+// transition. prev is what decided the arrangement that was on screen.
+func (a *app) startFlowReflow(model *flowModel, prev reflowSig, innerW, scrollY, winH float32, thumbSize int) {
 	c := ui.Current()
 	rf := &a.flowReflow
 	rf.sizeChange = thumbSize != rf.prevThumbSize
@@ -438,21 +509,33 @@ func (a *app) startFlowReflow(model *flowModel, innerW, scrollY, winH float32, t
 	kb := rf.nextKeyboard
 	rf.nextKeyboard = false
 
-	if !a.hasRendered || instantMotion() || len(rf.prevCards) == 0 {
-		rf.active = false
-		rf.exiting = nil
+	// The cards as they were on screen: the visible window may already have
+	// laid out the new arrangement in this flush, before this Watch ran.
+	snap := rf.shown
+	if snap.sig != prev && rf.before.ok && rf.before.sig == prev {
+		snap = rf.before
+	}
+	if !a.hasRendered || instantMotion() || len(snap.cards) == 0 {
+		a.endFlowReflow()
 		return
 	}
-	from := make(map[string]ui.Rect, len(rf.prevCards))
-	for k, v := range rf.prevCards {
+	// FLIP in screen space: a switch that also scrolls (to the top, as a
+	// new place does) moves each card from where it was seen.
+	from := make(map[string]ui.Rect, len(snap.cards))
+	shift := scrollY - snap.scrollY
+	for k, v := range snap.cards {
+		v.Y += shift
 		from[k] = v
 	}
 	if rf.active {
+		shift := scrollY - rf.scrollY
 		for k, v := range rf.curCards {
+			v.Y += shift
 			from[k] = v
 		}
 	}
 	rf.fromCards = from
+	rf.scrollY = scrollY
 
 	top, bottom := scrollY-200, scrollY+winH
 	visible := make(map[string]bool, 64)
@@ -469,6 +552,10 @@ func (a *app) startFlowReflow(model *flowModel, innerW, scrollY, winH float32, t
 	data := a.library()
 	for path, r := range from {
 		if visible[path] || len(rf.exiting) >= 24 {
+			continue
+		}
+		// Off screen, a ghost would only cost a mount.
+		if r.Y+r.H < scrollY || r.Y > scrollY+winH {
 			continue
 		}
 		if ph := data.byPath[path]; ph != nil {
@@ -490,43 +577,120 @@ func (a *app) startFlowReflow(model *flowModel, innerW, scrollY, winH float32, t
 	}
 	rf.raw, rf.eased = 0, 0
 	rf.active = true
+	a.thumbs.SetAnimating(true)
+	a.setReflowOn(true)
 	a.kickAnim()
 }
 
-// reflowGhostsLayer fades out cards that left the visible viewport during filtering or reflow.
+// cardFlip is how a card shows in a frame of a reflow: moved by tx, ty
+// from its slot, laid out at w×h, at opacity op.
+type cardFlip struct {
+	tx, ty, w, h, op float32
+}
+
+// cardFlipOf computes the card's FLIP frame and records where it shows,
+// for a reflow that interrupts this one.
+func (a *app) cardFlipOf(path string, card flowCard) cardFlip {
+	rf := &a.flowReflow
+	f := cardFlip{w: card.w, h: card.h, op: 1}
+	if !rf.active {
+		return f
+	}
+	slot := ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
+	from, hadFrom := rf.fromCards[path]
+	if reducedMotion() {
+		if !hadFrom {
+			f.op = rf.raw
+		}
+		rf.curCards[path] = slot
+		return f
+	}
+	if !hadFrom {
+		// A card arriving fades in late, rising a little into its slot.
+		f.op = fadeInLate(rf.raw)
+		f.ty = 8 * (1 - rf.eased)
+		rf.curCards[path] = slot
+		return f
+	}
+	dx := from.X - card.x
+	dy := from.Y - card.y
+	crossRow := !rf.sizeChange && abs32(dy) > card.h*0.5 && abs32(dx) > card.w*1.2
+	if crossRow {
+		if rf.raw < 0.45 {
+			p1 := reflowEase(clamp01f(rf.raw / 0.45))
+			dir := float32(1)
+			if dy < 0 {
+				dir = -1
+			}
+			f.tx = dx + dir*card.w*0.45*p1
+			f.ty = dy
+			f.w, f.h = from.W, from.H
+			f.op = fadeOutEarly(rf.raw / 0.45)
+		} else {
+			p2 := reflowEase(clamp01f((rf.raw - 0.45) / 0.55))
+			dir := float32(-1)
+			if dy < 0 {
+				dir = 1
+			}
+			f.tx = dir * card.w * 0.45 * (1 - p2)
+			f.w = lerp32(from.W, card.w, p2)
+			f.h = lerp32(from.H, card.h, p2)
+			f.op = p2
+		}
+	} else {
+		e := rf.eased
+		f.tx = dx * (1 - e)
+		f.ty = dy * (1 - e)
+		f.w = lerp32(from.W, card.w, e)
+		f.h = lerp32(from.H, card.h, e)
+	}
+	rf.curCards[path] = ui.Rect{X: card.x + f.tx, Y: card.y + f.ty, W: f.w, H: f.h}
+	return f
+}
+
+// reflowGhostsLayer fades out cards that left the visible viewport during
+// filtering or reflow. Each ghost is a single leaf element (no parent fill
+// under a child image), so MyGo fades it flat in the main GPU pass without
+// allocating offscreen group-opacity render textures.
 func (a *app) reflowGhostsLayer() {
 	ui.Show(func() bool {
 		_ = a.animTick.Get()
 		return a.flowReflow.active && len(a.flowReflow.exiting) > 0
 	}, func() {
+		labelH := cardLabelHeight
+		if !a.showNames.Peek() {
+			labelH = 0
+		}
+		ghostOpacity := func() float32 {
+			_ = a.animTick.Get()
+			if reducedMotion() {
+				return 1 - a.flowReflow.raw
+			}
+			return fadeOutEarly(a.flowReflow.raw)
+		}
 		ghosts := append([]reflowGhost(nil), a.flowReflow.exiting...)
 		for _, g := range ghosts {
 			g := g
-			box := ui.Box().Style(
-				s.Position(s.Absolute),
-				s.Left(g.from.X), s.Top(g.from.Y), s.Width(g.from.W), s.Height(g.from.H),
-				s.Radius(4), s.Overflow(s.Clip), s.Background(tok.imageMat),
-				ui.LiveOpacity(func() float32 {
-					_ = a.animTick.Get()
-					if reducedMotion() {
-						return 1 - a.flowReflow.raw
-					}
-					return fadeOutEarly(a.flowReflow.raw)
-				}),
-				ui.LivePose(func() s.Transform {
-					_ = a.animTick.Get()
-					if reducedMotion() {
-						return s.Transform{}
-					}
-					sc := lerp32(1, 0.92, a.flowReflow.eased)
-					return s.Transform{Scale: sc, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
-				}),
-			).IgnoreInput(true).AccessHidden(true)
-			box.Children(func() {
-				if bmp, ready := a.thumbs.Bitmap(g.card.p.Path, g.card.p.ModUnix, a.thumbPixels(), g.card.p.Edit); ready {
-					ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-				}
-			})
+			imgH := g.from.H - labelH
+			if imgH <= 4 {
+				imgH = g.from.H
+			}
+			// What is in memory only: a ghost never queues a decode.
+			if bmp, ready := a.thumbs.BitmapMode(g.card.p.Path, g.card.p.ModUnix, a.thumbPixels(), g.card.p.Edit, true); ready {
+				ui.Image(bmp).Fit(ui.Cover).Style(
+					s.Position(s.Absolute),
+					s.Left(g.from.X), s.Top(g.from.Y), s.Width(g.from.W), s.Height(imgH),
+					s.Radius(4),
+					ui.LiveOpacity(ghostOpacity),
+				).IgnoreInput(true).AccessHidden(true)
+			} else {
+				ui.Box().Style(
+					s.Position(s.Absolute),
+					s.Left(g.from.X), s.Top(g.from.Y), s.Width(g.from.W), s.Height(imgH),
+					s.Radius(4), s.Background(tok.imageMat),
+					ui.LiveOpacity(ghostOpacity),
+				).IgnoreInput(true).AccessHidden(true)
+			}
 		}
 	})
 }
@@ -621,8 +785,14 @@ func (a *app) libraryToolbar() {
 				b := a.chipPill(f.label, func() bool { return a.filter.Get() == f.id }, filterPillDrawn)
 				a.filterPill.register(f.id, b)
 				b.OnClick(func() {
+					if a.filter.Peek() == f.id {
+						a.libScroll.ScrollTo(0, 0)
+						return
+					}
+					a.switching = true
+					a.libScroll.ScrollTo(0, 0)
+					a.switching = false
 					a.filter.Set(f.id)
-					a.libScroll.ScrollTo(0, 0, ui.Smooth)
 				})
 			}
 			a.filterPill.view(a.animTick, tok.selected, tok.accent, 1, 6)
@@ -764,104 +934,34 @@ func (a *app) photoCard(path string, modelMemo *ui.Memo[*flowModel]) {
 	cardHovered := ui.NewSignal(false)
 	const rad float32 = 4
 
-	// FLIP pose & opacity computed at paint time without layout rebuilds.
+	// FLIP during a reflow: the card moves by a translation, which the
+	// renderer folds into its geometry, and changes size by laying out at
+	// the size it eases through. A scale would put every picture, border
+	// and rounded clip of every card on the GPU's general shader with clip
+	// masks rasterized anew each frame, which is what made switches stutter.
+	// Outside a reflow none of these read the frame tick.
+	flip := func() cardFlip {
+		card := cardOf()
+		if !a.reflowOn.Get() {
+			return cardFlip{w: card.w, h: card.h, op: 1}
+		}
+		_ = a.animTick.Get()
+		return a.cardFlipOf(path, card)
+	}
 	flipPose := func() s.Transform {
-		_ = a.animTick.Get()
-		if !a.flowReflow.active {
-			return s.Transform{}
-		}
-		card := cardOf()
-		if reducedMotion() {
-			a.flowReflow.curCards[path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
-			return s.Transform{}
-		}
-		from, hadFrom := a.flowReflow.fromCards[path]
-		if !hadFrom {
-			sc := lerp32(0.96, 1, a.flowReflow.eased)
-			a.flowReflow.curCards[path] = ui.Rect{X: card.x, Y: card.y, W: card.w, H: card.h}
-			return s.Transform{Scale: sc, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
-		}
-		dx := from.X - card.x
-		dy := from.Y - card.y
-		sx := from.W / max(card.w, 1)
-		sy := from.H / max(card.h, 1)
-		crossRow := !a.flowReflow.sizeChange && abs32(dy) > card.h*0.5 && abs32(dx) > card.w*1.2
-		var tx, ty float32
-		curSX, curSY := float32(1), float32(1)
-		if crossRow {
-			if a.flowReflow.raw < 0.45 {
-				p1 := reflowEase(clamp01f(a.flowReflow.raw / 0.45))
-				dir := float32(1)
-				if dy < 0 {
-					dir = -1
-				}
-				tx = dx + dir*card.w*0.45*p1
-				ty = dy
-				curSX, curSY = sx, sy
-			} else {
-				p2 := reflowEase(clamp01f((a.flowReflow.raw - 0.45) / 0.55))
-				dir := float32(-1)
-				if dy < 0 {
-					dir = 1
-				}
-				tx = dir * card.w * 0.45 * (1 - p2)
-				ty = 0
-				curSX = lerp32(sx, 1, p2)
-				curSY = lerp32(sy, 1, p2)
-			}
-		} else {
-			tx = dx * (1 - a.flowReflow.eased)
-			ty = dy * (1 - a.flowReflow.eased)
-			curSX = lerp32(sx, 1, a.flowReflow.eased)
-			curSY = lerp32(sy, 1, a.flowReflow.eased)
-		}
-		a.flowReflow.curCards[path] = ui.Rect{
-			X: card.x + tx,
-			Y: card.y + ty,
-			W: card.w * curSX,
-			H: card.h * curSY,
-		}
-		return s.Transform{
-			X: tx, Y: ty, ScaleX: curSX, ScaleY: curSY,
-			OriginX: s.Frac(0), OriginY: s.Frac(0),
-		}
+		f := flip()
+		return s.Transform{X: f.tx, Y: f.ty}
 	}
-
-	flipOpacity := func() float32 {
-		_ = a.animTick.Get()
-		if !a.flowReflow.active {
-			return 1
-		}
-		card := cardOf()
-		from, hadFrom := a.flowReflow.fromCards[path]
-		if reducedMotion() {
-			if !hadFrom {
-				return a.flowReflow.raw
-			}
-			return 1
-		}
-		if !hadFrom {
-			return fadeInLate(a.flowReflow.raw)
-		}
-		dx := from.X - card.x
-		dy := from.Y - card.y
-		crossRow := !a.flowReflow.sizeChange && abs32(dy) > card.h*0.5 && abs32(dx) > card.w*1.2
-		if crossRow {
-			if a.flowReflow.raw < 0.45 {
-				return fadeOutEarly(a.flowReflow.raw / 0.45)
-			}
-			return reflowEase(clamp01f((a.flowReflow.raw - 0.45) / 0.55))
-		}
-		return 1
-	}
+	flipOpacity := func() float32 { return flip().op }
+	shownW := func() float32 { return flip().w }
+	shownH := func() float32 { return flip().h }
 
 	box := ui.Box().Group().Style(
 		s.Position(s.Absolute),
 		s.Left(func() s.Length { return s.Offset(cardOf().x) }),
 		s.Top(func() s.Length { return s.Offset(cardOf().y) }),
-		s.Width(func() s.Length { return s.Px(cardOf().w) }),
-		s.Height(func() s.Length { return s.Px(cardOf().h) }),
-		s.Overflow(s.Clip),
+		s.Width(func() s.Length { return s.Px(shownW()) }),
+		s.Height(func() s.Length { return s.Px(shownH()) }),
 		ui.LivePose(flipPose),
 		ui.LiveOpacity(flipOpacity),
 	).OnHover(func(in bool) {
@@ -878,9 +978,9 @@ func (a *app) photoCard(path string, modelMemo *ui.Memo[*flowModel]) {
 
 		btn := ui.ButtonBase().Style(
 			s.Width(s.Fill),
-			s.Height(func() s.Length { return s.Px(cardOf().h) }),
+			s.Height(func() s.Length { return s.Px(shownH()) }),
 			s.Padding(0), s.Gap(0), s.Radius(rad), s.Overflow(s.Clip),
-			s.Background(tok.chrome), s.BorderWidth(2),
+			s.Background(s.Transparent), s.BorderWidth(2),
 			s.BorderColor(func() s.Color {
 				if chosen() {
 					return tok.accent
@@ -892,13 +992,19 @@ func (a *app) photoCard(path string, modelMemo *ui.Memo[*flowModel]) {
 
 		btn.Children(func() {
 			ui.Column().Style(
-				s.Width(func() s.Length { return s.Px(max(cardOf().w-4, 0)) }),
-				s.Height(func() s.Length { return s.Px(max(cardOf().h-4, 0)) }),
+				s.Width(func() s.Length { return s.Px(max(shownW()-4, 0)) }),
+				s.Height(func() s.Length { return s.Px(max(shownH()-4, 0)) }),
 			).Children(func() {
-				picH := func() s.Length { return s.Px(max(cardOf().h-4-labelH(), 0)) }
+				picH := func() s.Length { return s.Px(max(shownH()-4-labelH(), 0)) }
 				pic := ui.Box().Style(
 					s.Width(s.Fill), s.Height(picH),
-					s.Overflow(s.Clip), s.Background(tok.imageMat),
+					s.Overflow(s.Clip),
+					s.Background(func() s.Color {
+						if a.reflowOn.Get() {
+							return s.Transparent
+						}
+						return tok.imageMat
+					}),
 				)
 				a.registerPhotoEl(path, pic)
 				pic.Children(func() {
@@ -906,13 +1012,16 @@ func (a *app) photoCard(path string, modelMemo *ui.Memo[*flowModel]) {
 						_ = a.thumbRev.Get()
 						_ = a.libRev.Get()
 						_ = a.thumbSize.Get()
-						b, _ := a.thumbs.BitmapMode(ph.Path, ph.ModUnix, a.thumbPixels(), ph.Edit, a.flowReflow.active)
+						// During a reflow only what is in memory shows: no
+						// decode competes with the motion. Its end runs this
+						// again, asking for what is missing.
+						b, _ := a.thumbs.BitmapMode(ph.Path, ph.ModUnix, a.thumbPixels(), ph.Edit, a.deferFlowWork())
 						return b
 					}, func(x, y *ui.Bitmap) bool { return x == y })
 					ui.Show(func() bool { return bmpMemo.Get() != nil }, func() {
 						ui.Image(func() ui.ImageSource { return bmpMemo.Get() }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(picH))
 					}, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tok.imageMat), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 							glyph(icons.image, 20, tok.textDisabled)
 						})
 					})

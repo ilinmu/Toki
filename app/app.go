@@ -237,32 +237,43 @@ type app struct {
 	dispatch func(func())
 
 	// Animation & continuous transition state.
-	animLoop          *ui.FrameLoop
-	hasRendered       bool
-	lastWinW          float32
-	bpChanged         bool
-	photoRects        map[string]ui.Rect
-	photoEls          map[string]ui.Element
-	sidebarPill       pillTrack
-	filterPill        pillTrack
-	arrangePill       pillTrack
-	thumbSizePill     pillTrack
-	filmPill          pillTrack
-	filmGlideStart    float32
-	filmGlideX        float32
-	filmGlideAt       time.Time
-	commandPill       pillTrack
-	editTabPill       pillTrack
-	lastEditTab       int
-	editTabDir        int
-	lightHero         heroTransition
-	lightDispRect     ui.Rect
-	viewerStep        viewerStepAnim
-	oneUpHero         heroTransition
-	oneUpDispRect     ui.Rect
-	contentBoxEl      ui.Element
-	oneUpStep         viewerStepAnim
-	flowReflow        flowReflowState
+	animLoop       *ui.FrameLoop
+	hasRendered    bool
+	lastWinW       float32
+	bpChanged      bool
+	photoRects     map[string]ui.Rect
+	photoEls       map[string]ui.Element
+	sidebarPill    pillTrack
+	filterPill     pillTrack
+	arrangePill    pillTrack
+	thumbSizePill  pillTrack
+	filmPill       pillTrack
+	filmGlideStart float32
+	filmGlideX     float32
+	filmGlideAt    time.Time
+	commandPill    pillTrack
+	editTabPill    pillTrack
+	lastEditTab    int
+	editTabDir     int
+	lightHero      heroTransition
+	lightDispRect  ui.Rect
+	viewerStep     viewerStepAnim
+	oneUpHero      heroTransition
+	oneUpDispRect  ui.Rect
+	contentBoxEl   ui.Element
+	oneUpStep      viewerStepAnim
+	flowReflow     flowReflowState
+	// switching holds rebuild and reflow until a multi-signal navigation
+	// finishes updating nav, filter and scroll together.
+	switching bool
+	// reflowOn mirrors flowReflow.active for bindings that defer work while
+	// cards move; thumbsHeld says thumbnails arrived meanwhile, shown as the
+	// reflow ends.
+	reflowOn   *ui.Signal[bool]
+	thumbsHeld bool
+	// refreshQueued coalesces the wake-ups of thumbnails arriving together
+	// into one redraw.
+	refreshQueued     atomic.Bool
 	inspectorKeyboard bool
 	editKeyboard      bool
 	modalOrigin       ui.Rect
@@ -308,6 +319,7 @@ func newAppAt(dataDir string) *app {
 		thumbRev:        ui.NewSignal[uint64](0),
 		gifTick:         ui.NewSignal[uint64](0),
 		animTick:        ui.NewSignal[uint64](0),
+		reflowOn:        ui.NewSignal(false),
 		lightTick:       ui.NewSignal[uint64](0),
 		draftRev:        ui.NewSignal[uint64](0),
 		railDrag:        ui.NewSignal(false),
@@ -481,7 +493,11 @@ func (a *app) stepAnimations(f ui.Frame) bool {
 	track(a.oneUpHero.step(now, instant, reduced))
 	track(a.viewerStep.step(now, instant, reduced))
 	track(a.oneUpStep.step(now, instant, reduced))
-	track(a.flowReflow.step(now, instant, reduced))
+	reflowWas, reflowStill := a.flowReflow.step(now, instant, reduced)
+	track(reflowWas, reflowStill)
+	if reflowWas && !reflowStill {
+		a.endFlowReflow()
+	}
 	track(a.stepZoomSpring(now, instant, reduced))
 	track(a.stepFilmGlide(now, instant, reduced))
 	track(a.stepConfetti(now, instant, reduced))
@@ -596,13 +612,24 @@ func (a *app) invalidateView() {
 // winReady says whether the window exists and the app loop runs.
 var winReady atomic.Bool
 
-// refreshUI wakes the window on the main thread when background work finishes.
+// refreshUI wakes the window on the main thread when background work
+// finishes. Thumbnails finishing together wake it once. While the photo
+// wall reflows, their redraw waits for the reflow's end, so pictures do
+// not swap and upload under moving cards.
 func (a *app) refreshUI() {
 	if a.win == nil || !winReady.Load() {
 		return
 	}
+	if a.refreshQueued.Swap(true) {
+		return
+	}
 	a.win.Update(func() {
-		a.thumbRev.Update(func(n uint64) uint64 { return n + 1 })
+		a.refreshQueued.Store(false)
+		if a.reflowOn.Peek() {
+			a.thumbsHeld = true
+		} else {
+			a.thumbRev.Update(func(n uint64) uint64 { return n + 1 })
+		}
 		a.drainOpenedFiles()
 	})
 }
@@ -698,7 +725,9 @@ func (a *app) rebuild() {
 			a.draftFor = ""
 		}
 	}
-	a.photosRev.Update(func(n uint64) uint64 { return n + 1 })
+	if a.ctx == nil || a.hasRendered {
+		a.photosRev.Update(func(n uint64) uint64 { return n + 1 })
+	}
 }
 
 // inNav reports whether the photo belongs to the place chosen in the sidebar.
@@ -870,6 +899,9 @@ func (a *app) view() {
 				a.saveSettings()
 			}
 		}
+		if a.switching {
+			return
+		}
 		a.viewKey = ""
 		a.rebuild()
 	})
@@ -880,8 +912,7 @@ func (a *app) view() {
 		if prevW > 0 && winW != prevW {
 			c.DisableAnimations()
 			a.bpChanged = (prevW >= 1000) != (winW >= 1000)
-			a.flowReflow.active = false
-			a.flowReflow.exiting = nil
+			a.endFlowReflow()
 		} else {
 			a.bpChanged = false
 		}

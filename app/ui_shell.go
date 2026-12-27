@@ -104,7 +104,7 @@ func (a *app) searchField() {
 			if a.mode.Peek() == 2 {
 				a.mode.Set(0)
 			}
-			a.libScroll.ScrollTo(0, 0, ui.Smooth)
+			a.libScroll.ScrollTo(0, 0)
 		})
 		a.searchInput = input
 		input.Style(s.Grow(1)).Label("搜索照片")
@@ -399,12 +399,27 @@ type libCounts struct {
 
 // navigate shows one place of the library, from the top.
 func (a *app) navigate(nav string) {
-	a.nav.Set(nav)
-	a.mode.Set(0)
-	a.filter.Set("all")
-	a.viewKey = ""
+	needFilter := a.filter.Peek() != "all"
+	needNav := a.nav.Peek() != nav
+	a.switching = true
 	a.libScroll.ScrollTo(0, 0)
+	a.mode.Set(0)
 	a.railDrag.Set(false)
+	a.viewKey = ""
+	if needFilter && needNav {
+		a.filter.Set("all")
+		a.switching = false
+		a.nav.Set(nav)
+		return
+	}
+	a.switching = false
+	if needFilter {
+		a.filter.Set("all")
+	} else if needNav {
+		a.nav.Set(nav)
+	} else {
+		a.rebuild()
+	}
 }
 
 // statusbar is the line under the photos: how many, what is chosen and what

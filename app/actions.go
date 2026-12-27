@@ -256,14 +256,19 @@ func (a *app) refresh() {
 			total.Errors = append(total.Errors, st.Errors...)
 		}
 		gone := a.prune()
-		a.save()
+		saveErr := a.lib.Save()
 		photos := a.lib.Snapshot()
 		a.dispatch(func() {
+			a.dataRev.Add(1)
 			a.scanning.Set(false)
 			a.scanMsg.Set("")
 			a.invalidateView()
-			a.status.Set(fmt.Sprintf("扫描完成：新增 %d · 更新 %d · 未变 %d · 重复跳过 %d · 移除失效 %d",
-				total.Added, total.Updated, total.Skipped, total.Duplicates, gone))
+			if saveErr != nil {
+				a.status.Set("保存失败: " + saveErr.Error())
+			} else {
+				a.status.Set(fmt.Sprintf("扫描完成：新增 %d · 更新 %d · 未变 %d · 重复跳过 %d · 移除失效 %d",
+					total.Added, total.Updated, total.Skipped, total.Duplicates, gone))
+			}
 			a.prewarm(photos)
 		})
 	}()

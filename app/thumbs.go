@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -37,6 +38,13 @@ type thumbCache struct {
 	limit       int
 	preparing   atomic.Int64
 	prewarmDone atomic.Int64
+	animating   atomic.Bool
+}
+
+// SetAnimating pauses low-priority prewarm decodes while a short UI transition
+// is running so background allocations and GC do not compete with frame pacing.
+func (t *thumbCache) SetAnimating(on bool) {
+	t.animating.Store(on)
 }
 
 // thumbJob asks for one thumbnail: either to make it from the original, or
@@ -315,6 +323,14 @@ func (t *thumbCache) work() {
 			continue
 		default:
 		}
+		if t.animating.Load() {
+			select {
+			case job := <-t.jobs:
+				t.make(job)
+			case <-time.After(16 * time.Millisecond):
+			}
+			continue
+		}
 		select {
 		case job := <-t.jobs:
 			t.make(job)
@@ -346,17 +362,13 @@ func (t *thumbCache) make(job thumbJob) {
 		if err != nil {
 			return
 		}
-		mygo.RunOnMain(func() {
-			bmp, err := ui.DecodeBitmap(data)
-			if err != nil {
-				return
-			}
-			t.store(job.key, bmp)
-			t.remember(job.path, job.mod, job.size, job.edit, bmp)
-			if t.notify != nil {
-				t.notify()
-			}
-		})
+		bmp, err := ui.DecodeBitmap(data)
+		if err != nil {
+			return
+		}
+		evicted := t.store(job.key, bmp)
+		t.remember(job.path, job.mod, job.size, job.edit, bmp)
+		t.finish(evicted)
 		return
 	}
 	img, err := decodeImage(job.path)
@@ -377,34 +389,44 @@ func (t *thumbCache) make(job thumbJob) {
 	if err := encodeJPEGFile(t.file(job.key), small, 88); err != nil {
 		return
 	}
-	if job.diskOnly {
-		return
+	if job.diskOnly || !uiReady.Load() {
+		return // prewarm or no window yet, as in tests: the disk cache is enough
 	}
-	if !uiReady.Load() {
-		return // no window yet, as in tests: the disk cache is enough
-	}
-	// The bitmap has to be made where the window runs.
-	mygo.RunOnMain(func() {
-		data, err := os.ReadFile(t.file(job.key))
-		if err != nil {
-			return
-		}
-		if bmp, err := ui.DecodeBitmap(data); err == nil {
-			t.store(job.key, bmp)
-			t.remember(job.path, job.mod, job.size, job.edit, bmp)
-			if t.notify != nil {
-				t.notify()
-			}
-		}
-	})
+	bmp := ui.NewBitmap(small)
+	evicted := t.store(job.key, bmp)
+	t.remember(job.path, job.mod, job.size, job.edit, bmp)
+	t.finish(evicted)
 }
 
-// store keeps a bitmap, dropping the least recently used ones beyond the cap.
-func (t *thumbCache) store(key string, b *ui.Bitmap) {
+// finish releases any evicted bitmaps on the main thread (where the renderer
+// reads them) and wakes the window to show the newly cached bitmap.
+func (t *thumbCache) finish(evicted []*ui.Bitmap) {
+	if len(evicted) > 0 {
+		if uiReady.Load() {
+			mygo.RunOnMain(func() {
+				for _, old := range evicted {
+					old.ReleasePixels()
+				}
+			})
+		} else {
+			for _, old := range evicted {
+				old.ReleasePixels()
+			}
+		}
+	}
+	if t.notify != nil {
+		t.notify()
+	}
+}
+
+// store keeps a bitmap, returning any least-recently-used bitmaps evicted
+// beyond the cap so their pixels can be released safely on the main thread.
+func (t *thumbCache) store(key string, b *ui.Bitmap) []*ui.Bitmap {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var evicted []*ui.Bitmap
 	if old, ok := t.mem[key]; ok && old != b {
-		old.ReleasePixels()
+		evicted = append(evicted, old)
 	}
 	t.mem[key] = b
 	t.touchLocked(key)
@@ -412,10 +434,11 @@ func (t *thumbCache) store(key string, b *ui.Bitmap) {
 		oldest := t.order[0]
 		t.order = t.order[1:]
 		if old, ok := t.mem[oldest]; ok {
-			old.ReleasePixels()
+			evicted = append(evicted, old)
 			delete(t.mem, oldest)
 		}
 	}
+	return evicted
 }
 
 // touchLocked moves key to the most recently used end.
@@ -438,6 +461,9 @@ func (t *thumbCache) forget(path string) {
 		b.ReleasePixels()
 	}
 	t.mem = map[string]*ui.Bitmap{}
+	if path == "" {
+		t.latest = map[string]latestThumb{}
+	}
 	t.order = nil
 }
 

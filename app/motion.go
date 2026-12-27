@@ -296,6 +296,24 @@ func (pt *pillTrack) step(now time.Time, instant, reduced bool) (wasActive, stil
 	return true, true
 }
 
+// drawRect returns the capsule's bounds with cross-axis compression folded
+// into geometry rather than a non-translation ScaleX/ScaleY transform, so the
+// GPU draws it on the fast plain/fill shader with circular corners.
+func (pt *pillTrack) drawRect() ui.Rect {
+	r := pt.curRect
+	if pt.sx != 1 && pt.sx > 0 {
+		dw := r.W * (1 - pt.sx)
+		r.X += dw * 0.5
+		r.W -= dw
+	}
+	if pt.sy != 1 && pt.sy > 0 {
+		dh := r.H * (1 - pt.sy)
+		r.Y += dh * 0.5
+		r.H -= dh
+	}
+	return r
+}
+
 // willDraw reports whether the capsule is actively animating.
 func (pt *pillTrack) willDraw() bool {
 	return pt.animating && pt.activeKey != "" && pt.toRect.W > 0 && pt.toRect.H > 0
@@ -335,20 +353,14 @@ func (pt *pillTrack) view(tick *ui.Signal[uint64], bg, border s.Color, borderW, 
 			).IgnoreInput(true).AccessHidden(true)
 		}, func() {
 			ui.Box().Key("pill-track").Style(
-				s.Position(s.Absolute),
-				s.Left(func() s.Length { _ = tick.Get(); return s.Offset(pt.curRect.X) }),
-				s.Top(func() s.Length { _ = tick.Get(); return s.Offset(pt.curRect.Y) }),
-				s.Width(func() s.Length { _ = tick.Get(); return s.Px(pt.curRect.W) }),
-				s.Height(func() s.Length { _ = tick.Get(); return s.Px(pt.curRect.H) }),
+				s.Position(s.Absolute), s.Left(0), s.Top(0),
+				s.Width(func() s.Length { _ = tick.Get(); return s.Px(pt.drawRect().W) }),
+				s.Height(func() s.Length { _ = tick.Get(); return s.Px(pt.drawRect().H) }),
 				s.Radius(radius), s.Background(bg), borderAttr, s.ZIndex(-1),
 				ui.LivePose(func() s.Transform {
 					_ = tick.Get()
-					return s.Transform{
-						ScaleX:  pt.sx,
-						ScaleY:  pt.sy,
-						OriginX: s.Frac(0.5),
-						OriginY: s.Frac(0.5),
-					}
+					r := pt.drawRect()
+					return s.Transform{X: r.X, Y: r.Y}
 				}),
 			).IgnoreInput(true).AccessHidden(true)
 		})
@@ -504,15 +516,28 @@ type reflowGhost struct {
 	from ui.Rect
 }
 
+// flowSnapshot is the cards of the visible window as one arrangement laid
+// them out (content coordinates), and where the library was scrolled.
+type flowSnapshot struct {
+	sig     reflowSig
+	cards   map[string]ui.Rect
+	scrollY float32
+	ok      bool
+}
+
 // flowReflowState tracks FLIP geometry for photo wall arrangement, sort, filter, and search changes.
 type flowReflowState struct {
-	prevKey       string
 	prevInnerW    int
 	prevThumbSize int
 	sizeChange    bool
-	prevCards     map[string]ui.Rect
+	// shown is the last arrangement the visible window laid out outside a
+	// reflow, before the one it laid out under another sig: the window may
+	// lay out the new arrangement in the same flush, before the reflow's
+	// Watch reads what was on screen.
+	shown, before flowSnapshot
 	fromCards     map[string]ui.Rect
 	curCards      map[string]ui.Rect
+	scrollY       float32 // where the library was scrolled as this reflow began
 	exiting       []reflowGhost
 	active        bool
 	startedAt     time.Time
@@ -520,6 +545,15 @@ type flowReflowState struct {
 	nextKeyboard  bool
 	raw           float32
 	eased         float32
+}
+
+// remember keeps the arrangement on screen, and the one before it when the
+// sig changed.
+func (rf *flowReflowState) remember(snap flowSnapshot) {
+	if rf.shown.ok && rf.shown.sig != snap.sig {
+		rf.before = rf.shown
+	}
+	rf.shown = snap
 }
 
 func (rf *flowReflowState) step(now time.Time, instant, reduced bool) (wasActive, stillRunning bool) {
