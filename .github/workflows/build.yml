@@ -119,6 +119,14 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Disambiguate per-arch PKGBUILD files
+        run: |
+          for f in dist/*/PKGBUILD; do
+            [ -f "$f" ] || continue
+            dir="$(basename "$(dirname "$f")")"
+            mv "$f" "$(dirname "$f")/PKGBUILD-${dir}"
+          done
+
       - name: Checksums
         run: |
           cd dist

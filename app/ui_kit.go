@@ -23,11 +23,6 @@ func glyph(ic *ui.SVG, size float32, col s.Color) ui.Element {
 	return ui.Icon(ic).Style(s.FontSize(size), s.TextColor(col))
 }
 
-// glyphDyn draws an icon whose SVG and color follow reactive functions.
-func glyphDyn(ic func() *ui.SVG, size float32, col func() s.Color) ui.Element {
-	return ui.Icon(ic).Style(s.FontSize(size), s.TextColor(col))
-}
-
 // iconButton is a 28px square holding one icon: transparent until the pointer
 // rests on it, then it takes the hover fill and the stronger text. on keeps it
 // filled, as a toggle that is on does.
