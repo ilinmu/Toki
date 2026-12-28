@@ -22,7 +22,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            platform: darwin/universal
+            platform: darwin/universal,darwin/arm64
             args: -sign - -skip-notarize
             artifacts: |
               app/build/**/*.dmg
